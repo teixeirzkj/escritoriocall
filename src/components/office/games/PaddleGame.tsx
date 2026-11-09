@@ -7,8 +7,9 @@ import { useEffect, useRef, useState } from "react";
  * - "cpu": você contra o computador.
  * - "host": você à esquerda; seu navegador simula a partida e envia o estado.
  * - "guest": você à direita; recebe o estado e envia a posição da sua raquete.
+ * - "watch": só assistindo (recebe o estado do host; "myName" = esquerda, "opponentName" = direita).
  */
-export type PaddleRole = "cpu" | "host" | "guest";
+export type PaddleRole = "cpu" | "host" | "guest" | "watch";
 
 export interface PaddleNet {
   sendState: (s: number[]) => void;
@@ -92,9 +93,9 @@ export function PaddleGame({
         if (role === "host") stRef.current.p2 = y;
       },
       onState: (s) => {
-        if (role !== "guest") return;
         const st = stRef.current;
-        [st.bx, st.by, st.p1, , st.s1, st.s2, st.over] = s;
+        if (role === "watch") [st.bx, st.by, st.p1, st.p2, st.s1, st.s2, st.over] = s;
+        else if (role === "guest") [st.bx, st.by, st.p1, , st.s1, st.s2, st.over] = s;
       },
     });
   }, [net, role]);
@@ -115,6 +116,7 @@ export function PaddleGame({
 
     const step = (dt: number) => {
       const st = stRef.current;
+      if (role === "watch") return; // só desenha o que chega
       // minha raquete
       if (keysRef.current.up) myYRef.current -= 420 * dt;
       if (keysRef.current.down) myYRef.current += 420 * dt;
@@ -232,7 +234,7 @@ export function PaddleGame({
       step(dt);
       draw();
       sendAcc += dt;
-      if (net && sendAcc >= 0.066) {
+      if (net && role !== "watch" && sendAcc >= 0.066) {
         sendAcc = 0;
         const st = stRef.current;
         if (role === "host") net.sendState([Math.round(st.bx), Math.round(st.by), Math.round(st.p1), Math.round(st.p2), st.s1, st.s2, st.over]);
@@ -250,6 +252,7 @@ export function PaddleGame({
   const left = role === "guest" ? opponentName : myName;
   const right = role === "guest" ? myName : role === "cpu" ? "Computador" : opponentName;
   const iWon = score.over && ((role !== "guest" && score.s1 > score.s2) || (role === "guest" && score.s2 > score.s1));
+  const watch = role === "watch";
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -269,16 +272,18 @@ export function PaddleGame({
           ref={canvasRef}
           width={W}
           height={H}
-          onPointerMove={onPointer}
-          onPointerDown={onPointer}
+          onPointerMove={watch ? undefined : onPointer}
+          onPointerDown={watch ? undefined : onPointer}
           className="aspect-[640/380] w-full touch-none rounded-xl"
           aria-label={theme === "pingpong" ? "Mesa de pingue-pongue" : "Mesa de totó"}
         />
         {score.over ? (
           <div className="absolute inset-0 grid place-items-center rounded-xl bg-black/55">
             <div className="text-center text-white">
-              <div className="font-pixel text-3xl">{iWon ? "Você venceu! 🏆" : "Não foi dessa vez"}</div>
-              {role !== "guest" && (
+              <div className="font-pixel text-3xl">
+                {watch ? `${score.s1 > score.s2 ? left : right} venceu 🏆` : iWon ? "Você venceu! 🏆" : "Não foi dessa vez"}
+              </div>
+              {role !== "guest" && !watch && (
                 <button type="button" onClick={() => setRound((r) => r + 1)} className="btn-primary mt-3 h-10 px-5">
                   Jogar de novo
                 </button>
@@ -288,7 +293,9 @@ export function PaddleGame({
           </div>
         ) : null}
       </div>
-      <p className="text-xs text-[var(--muted)]">Mova o mouse sobre a mesa ou use W/S (↑/↓). Quem fizer {WIN} pontos vence.</p>
+      <p className="text-xs text-[var(--muted)]">
+        {watch ? `Assistindo a partida. Quem fizer ${WIN} pontos vence.` : `Mova o mouse sobre a mesa ou use W/S (↑/↓). Quem fizer ${WIN} pontos vence.`}
+      </p>
     </div>
   );
 }

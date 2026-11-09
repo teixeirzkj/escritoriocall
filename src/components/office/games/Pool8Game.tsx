@@ -28,6 +28,9 @@ import {
 /** Mensagens da sinuca entre os dois jogadores. */
 export type PoolWire =
   | { t: "hello" }
+  /** Espectador chegou: o anfitrião responde com "view" (o estado da mesa). */
+  | { t: "watch" }
+  | { t: "view"; st: PoolState }
   | { t: "aim"; a: number }
   | { t: "place"; x: number; y: number }
   | { t: "shot"; a: number; p: number; cx: number; cy: number }
@@ -61,14 +64,16 @@ export function Pool8Game({
   opponentName,
   net,
 }: {
-  role: "host" | "guest" | "solo";
+  /** "watch": só assistindo ("myName" = jogador 1, "opponentName" = jogador 2). */
+  role: "host" | "guest" | "solo" | "watch";
   myName: string;
   opponentName: string;
   net: PoolNet | null;
 }) {
+  const watch = role === "watch";
   const me: 0 | 1 = role === "guest" ? 1 : 0;
   const solo = role === "solo" || !net;
-  const names: [string, string] = solo ? [myName, myName] : role === "host" ? [myName, opponentName] : [opponentName, myName];
+  const names: [string, string] = solo ? [myName, myName] : role === "host" || watch ? [myName, opponentName] : [opponentName, myName];
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [initial] = useState(() => newGame(0));
@@ -98,8 +103,8 @@ export function Pool8Game({
     setTurnSince(now);
   }, []);
 
-  const myTurn = ui.turn === me;
-  const canAct = (myTurn || solo) && ui.winner === null && !ui.moving;
+  const myTurn = !watch && ui.turn === me;
+  const canAct = !watch && (myTurn || solo) && ui.winner === null && !ui.moving;
 
   const publish = useCallback(() => {
     setUi({ ...stateRef.current, moving: Boolean(simRef.current) });
@@ -125,6 +130,10 @@ export function Pool8Game({
     const off = net.listen((d) => {
       if (!isWire(d)) return;
       if (d.t === "hello" && role === "host") net.send({ t: "sync", st: stateRef.current });
+      else if (d.t === "watch" && role === "host") net.send({ t: "view", st: stateRef.current });
+      else if (d.t === "view") {
+        if (watch && d.st && Array.isArray(d.st.balls) && !simRef.current) applyState(d.st);
+      }
       else if (d.t === "aim" && typeof d.a === "number") oppAimRef.current = d.a;
       else if (d.t === "place" && !simRef.current) {
         const cue = ballsRef.current[0];
@@ -149,8 +158,9 @@ export function Pool8Game({
       }
     });
     if (role === "guest") net.send({ t: "hello" });
+    if (watch) net.send({ t: "watch" });
     return off;
-  }, [net, role, applyState, publish]);
+  }, [net, role, watch, applyState, publish]);
 
   const shoot = useCallback(() => {
     if (simRef.current || stateRef.current.winner !== null) return;
@@ -272,7 +282,8 @@ export function Pool8Game({
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.moveTo(g.target.x, g.target.y);
-        ctx.lineTo(g.target.x + g.targetDir.x * 150 * along, g.target.y + g.targetDir.y * 150 * along);
+        // Só uma indicação curta da direção (mais desafio).
+        ctx.lineTo(g.target.x + g.targetDir.x * 42 * along, g.target.y + g.targetDir.y * 42 * along);
         ctx.stroke();
         if (g.cueDir) {
           // Desvio da branca depois da batida
@@ -281,7 +292,7 @@ export function Pool8Game({
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
           ctx.moveTo(g.end.x, g.end.y);
-          ctx.lineTo(g.end.x + g.cueDir.x * 60 * (1 - along + 0.2), g.end.y + g.cueDir.y * 60 * (1 - along + 0.2));
+          ctx.lineTo(g.end.x + g.cueDir.x * 22 * (1 - along + 0.2), g.end.y + g.cueDir.y * 22 * (1 - along + 0.2));
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -290,7 +301,7 @@ export function Pool8Game({
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(g.end.x, g.end.y);
-        ctx.lineTo(g.end.x + g.cueDir.x * 70, g.end.y + g.cueDir.y * 70);
+        ctx.lineTo(g.end.x + g.cueDir.x * 28, g.end.y + g.cueDir.y * 28);
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -335,7 +346,7 @@ export function Pool8Game({
       for (const b of ballsRef.current) if (!b.in) drawBall(b);
       const st = stateRef.current;
       if (!simRef.current && st.winner === null) {
-        const mine = solo || st.turn === me;
+        const mine = !watch && (solo || st.turn === me);
         if (mine && dragRef.current !== "cue") {
           drawGuide(aimRef.current, false);
           // Barra de força (puxando o taco ou segurando o espaço)
@@ -362,7 +373,7 @@ export function Pool8Game({
     /** 30 s sem tacar: perde a vez. Quem está na vez decide; se sumir, o outro assume aos 33 s. */
     const checkClock = () => {
       const st = stateRef.current;
-      if (solo || !net || simRef.current || st.winner !== null) return;
+      if (solo || watch || !net || simRef.current || st.winner !== null) return;
       const elapsed = Date.now() - turnSinceRef.current;
       const holder = st.turn === me;
       if (elapsed < (holder ? TURN_MS : TURN_MS + 3000)) return;
@@ -444,7 +455,7 @@ export function Pool8Game({
   // Teclado: segure o espaço para medir a força e solte para tacar; setas ajustam a mira.
   useEffect(() => {
     const ready = () =>
-      !simRef.current && stateRef.current.winner === null && (solo || stateRef.current.turn === me) && dragRef.current === null;
+      !watch && !simRef.current && stateRef.current.winner === null && (solo || stateRef.current.turn === me) && dragRef.current === null;
     const typing = (e: KeyboardEvent) =>
       e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target as HTMLElement)?.isContentEditable;
     const down = (e: KeyboardEvent) => {
@@ -472,7 +483,7 @@ export function Pool8Game({
       window.removeEventListener("keyup", up);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shoot, solo, me]);
+  }, [shoot, solo, me, watch]);
 
   // Relógio da tela (contagem regressiva).
   useEffect(() => {
@@ -548,7 +559,7 @@ export function Pool8Game({
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold text-white">
             {names[i]}
-            {i === me && !solo ? " (você)" : ""}
+            {i === me && !solo && !watch ? " (você)" : ""}
           </div>
           <div className="text-[11px] text-[var(--muted)]">{g ? `${groupLabel(g)} · faltam ${rest.length}` : "mesa aberta"}</div>
         </div>
@@ -574,9 +585,11 @@ export function Pool8Game({
       ? "…"
       : solo
         ? ui.inHand ? "Bola na mão: arraste a branca para onde quiser." : "Treino: mire e taque."
-        : ui.turn === me
-          ? ui.inHand ? "Sua vez, com bola na mão: arraste a branca e depois mire." : "Sua vez!"
-          : `Vez de ${names[ui.turn]}…`;
+        : watch
+          ? `Assistindo · vez de ${names[ui.turn]}`
+          : ui.turn === me
+            ? ui.inHand ? "Sua vez, com bola na mão: arraste a branca e depois mire." : "Sua vez!"
+            : `Vez de ${names[ui.turn]}…`;
 
   return (
     <div className="flex flex-col gap-2">
@@ -601,11 +614,15 @@ export function Pool8Game({
         {ui.winner !== null && (
           <div className="absolute inset-0 grid place-items-center rounded-xl bg-black/60 text-center text-white">
             <div className="px-4">
-              <div className="font-pixel text-3xl">{solo ? "Fim de jogo 🎱" : ui.winner === me ? "Você venceu! 🏆" : `${names[ui.winner]} venceu`}</div>
+              <div className="font-pixel text-3xl">
+                {solo ? "Fim de jogo 🎱" : !watch && ui.winner === me ? "Você venceu! 🏆" : `${names[ui.winner]} venceu`}
+              </div>
               <div className="mt-1 text-sm text-white/80">{ui.msg}</div>
-              <button type="button" onClick={restart} className="btn-primary mt-4 h-10 px-5">
-                <RotateCcw size={16} /> Nova partida
-              </button>
+              {!watch && (
+                <button type="button" onClick={restart} className="btn-primary mt-4 h-10 px-5">
+                  <RotateCcw size={16} /> Nova partida
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -624,7 +641,7 @@ export function Pool8Game({
       <p className="text-xs text-[var(--muted)]">
         O taco segue o mouse. Para tacar: clique e puxe para trás (mais longe = mais forte) e solte, ou segure o{" "}
         <kbd className="rounded bg-white/10 px-1">espaço</kbd> para medir a força e solte. Setas ajustam a mira. Linha
-        amarela: para onde a bola atingida vai. Cada vez tem 30 segundos.
+        amarela: a direção em que a bola atingida sai. Cada vez tem 30 segundos.
       </p>
     </div>
   );

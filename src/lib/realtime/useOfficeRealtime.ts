@@ -83,7 +83,9 @@ export function badgeOf(d: { status?: string; hand?: boolean }): string {
   return `${d.hand ? "✋" : ""}${st}`;
 }
 
-const MOVE_INTERVAL_MS = 100; // no máximo 10 atualizações/s, e só quando há mudança
+// No máximo 4 atualizações/s, e só quando há mudança. Quem recebe continua o movimento
+// entre uma e outra (a cena prevê a posição), então fica suave gastando menos mensagens.
+const MOVE_INTERVAL_MS = 250;
 const PRESENCE_POS_DEBOUNCE_MS = 1200;
 
 export function useOfficeRealtime(opts: Options) {
@@ -318,7 +320,7 @@ export function useOfficeRealtime(opts: Options) {
       }
     })();
 
-    // Envio de movimento: no máximo 10/s e apenas quando algo mudou.
+    // Envio de movimento: no máximo 4/s e apenas quando algo mudou.
     const moveTimer = window.setInterval(() => {
       const latest = latestMoveRef.current;
       const sent = sentMoveRef.current;

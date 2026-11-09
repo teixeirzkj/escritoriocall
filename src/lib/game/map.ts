@@ -787,7 +787,8 @@ export function generateMap(spec: LayoutSpec): MapData {
   }
 
   // Corredor: caixa de som e plantas nas pontas
-  items.push({ type: "speaker", x: 1, y: 8.9 }, { type: "plantSmall", x: W - 1, y: 9.8 });
+  // (sem planta na ponta do corredor: ela travava quem passava pela porta da área de lazer)
+  items.push({ type: "speaker", x: 1, y: 8.9 });
 
   if (lazer) {
     const lx1 = W + 2;

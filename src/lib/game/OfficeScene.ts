@@ -581,11 +581,15 @@ export class OfficeScene extends Phaser.Scene {
       this.refreshAvatar(a, withBadge(r.name, r.badge), r.avatar);
       this.updateHeld(a, r.item);
       const c = a.container;
-      const dx = r.tx - c.x;
-      const dy = r.ty - c.y;
+      // Entre as atualizações (4/s), continua o movimento na mesma direção e velocidade.
+      const ahead = r.moving && r.recvAt ? Math.min(250, Date.now() - r.recvAt) : 0;
+      const gx = r.tx + (r.vx ?? 0) * ahead;
+      const gy = r.ty + (r.vy ?? 0) * ahead;
+      const dx = gx - c.x;
+      const dy = gy - c.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 320) {
-        this.place(a, r.tx, r.ty); // longe demais: reposiciona
+        this.place(a, gx, gy); // longe demais: reposiciona
       } else if (dist > 0.3) {
         this.place(a, c.x + dx * k, c.y + dy * k);
       }

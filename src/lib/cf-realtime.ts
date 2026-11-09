@@ -50,7 +50,9 @@ async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unkn
   const err = json as { errorCode?: string; errorDescription?: string };
   if (!res.ok || (err.errorCode && !(json as CfTracksResponse).tracks)) {
     console.error("[cf-realtime]", method, path.replace(/sessions\/[^/]+/, "sessions/…"), res.status, err.errorCode, err.errorDescription);
-    throw new HttpError(502, "Falha no servidor de áudio/vídeo. Tente de novo.");
+    // O código do Cloudflare ajuda a diagnosticar (não é segredo).
+    const code = [err.errorCode, err.errorDescription].filter(Boolean).join(": ").slice(0, 160) || String(res.status);
+    throw new HttpError(502, `Falha no servidor de áudio/vídeo (${code}). Tente de novo.`);
   }
   return json as T;
 }

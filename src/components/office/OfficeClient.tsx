@@ -98,6 +98,8 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   const [itemDialog, setItemDialog] = useState<"fridge" | "coffee" | "vending" | null>(null);
   /** Mesa de jogo aberta (sinuca, totó, pingue-pongue, fliperama). */
   const [gameTable, setGameTable] = useState<GameTable | null>(null);
+  /** Só assistindo a mesa (não ocupa a vaga de jogador na presença). */
+  const [gameWatching, setGameWatching] = useState(false);
   const [gameBus] = useState<GameBus>(() => new Set());
   const gameHostRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<GameHandle | null>(null);
@@ -309,6 +311,18 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   });
   const { reportMove, updatePresence, setRoomChannel, sendReaction, sendPunch, sendJump, sendGame, sendBoard } = rt;
 
+  // Espaço é do jogo (pular, medir a força na sinuca): se um botão ficou selecionado depois
+  // de um clique, o navegador o acionaria de novo (ex.: desligar o microfone ao pular).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" && e.key !== " ") return;
+      const el = document.activeElement;
+      if (el instanceof HTMLButtonElement || (el instanceof HTMLElement && el.getAttribute("role") === "button")) el.blur();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   // Pulo (barra de espaço) aparece para todos.
   useEffect(() => {
     bridge.setHandlers({ onLocalJump: sendJump });
@@ -352,6 +366,41 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     onError: (m) => toast(m, "error"),
   });
   const { setProximity, joinMeeting: mediaJoin, leaveMeeting: mediaLeave, applyVolumes, switchDevice, resetSession } = media;
+  // Aba aberta há muito tempo: se o serviço de áudio/vídeo mudou, recarrega (quem ficou na
+  // versão antiga não se ouve com os outros). Nova versão do site: avisa uma vez.
+  const meetingRef = useRef<string | null>(null);
+  useEffect(() => {
+    meetingRef.current = meetingId;
+  }, [meetingId]);
+  useEffect(() => {
+    let firstBuild: string | null = null;
+    let warned = false;
+    const check = async () => {
+      try {
+        const r = await fetch("/api/version", { cache: "no-store" });
+        const v = (await r.json()) as { build?: string; provider?: string };
+        if (v.provider && v.provider !== office.mediaProvider) {
+          if (!meetingRef.current) window.location.reload();
+          else if (!warned) {
+            warned = true;
+            toast("O áudio e vídeo foram atualizados. Ao sair da reunião a página recarrega sozinha.", "info");
+          }
+          return;
+        }
+        if (!firstBuild) firstBuild = v.build ?? null;
+        else if (v.build && v.build !== firstBuild && !warned) {
+          warned = true;
+          toast("Saiu uma versão nova do escritório. Recarregue a página quando puder (Ctrl+F5).", "info");
+        }
+      } catch {
+        /* sem rede: tenta depois */
+      }
+    };
+    void check();
+    const t = window.setInterval(check, 3 * 60_000);
+    return () => window.clearInterval(t);
+  }, [office.mediaProvider, toast]);
+
   // Um administrador tirou alguém da sala: quem está nela recomeça a sessão (passes novos).
   useEffect(() => {
     mediaResetRef.current = (roomIds) => {
@@ -412,9 +461,9 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       status,
       hand,
       item: held,
-      game: gameTable?.key ?? null,
+      game: gameTable && !gameWatching ? gameTable.key : null,
     });
-  }, [bridge, media.mic, media.cam, media.screen, meetingId, zoneKey, status, hand, held, gameTable, updatePresence]);
+  }, [bridge, media.mic, media.cam, media.screen, meetingId, zoneKey, status, hand, held, gameTable, gameWatching, updatePresence]);
 
   // O item na mão some depois de 3 minutos.
   useEffect(() => {
@@ -1410,8 +1459,10 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           roster={rt.roster}
           bus={gameBus}
           send={sendGame}
+          onWatching={setGameWatching}
           onClose={() => {
             setGameTable(null);
+            setGameWatching(false);
             setHeld(null);
           }}
         />

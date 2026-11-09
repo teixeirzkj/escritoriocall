@@ -36,6 +36,11 @@ export interface RemoteView {
   item: string | null;
   /** Timestamp da última atualização de posição (ms). */
   updatedAt: number;
+  /** Velocidade estimada (px/ms) para prever a posição entre as atualizações. */
+  vx?: number;
+  vy?: number;
+  /** Quando a última posição chegou (relógio local, ms). */
+  recvAt?: number;
 }
 
 export interface LocalView {
@@ -168,6 +173,17 @@ export class GameBridge {
     const r = this.remotes.get(id);
     if (!r) return;
     if (at < r.updatedAt) return; // descarta pacotes fora de ordem
+    // Velocidade entre as duas últimas posições (só andando, e no limite de quem corre).
+    const dt = at - r.updatedAt;
+    if (moving && r.moving && dt > 40 && dt < 1000) {
+      const max = 0.2;
+      r.vx = Math.max(-max, Math.min(max, (x - r.tx) / dt));
+      r.vy = Math.max(-max, Math.min(max, (y - r.ty) / dt));
+    } else {
+      r.vx = 0;
+      r.vy = 0;
+    }
+    r.recvAt = Date.now();
     r.tx = x;
     r.ty = y;
     r.dir = dir;

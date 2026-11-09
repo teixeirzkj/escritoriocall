@@ -24,10 +24,13 @@ interface Options {
   publishRtc?: (rtc: RtcInfo | null) => void;
 }
 
-/** Câmera em 720p com uma camada de 360p (quem recebe escolhe: economiza tráfego). */
+/**
+ * Câmera em 720p com uma camada de 360p (quem recebe escolhe: economiza tráfego).
+ * Tetos moderados: rosto em reunião fica bom com bem menos que o máximo do navegador.
+ */
 const CAM_ENCODINGS: RTCRtpEncodingParameters[] = [
-  { rid: "a", maxBitrate: 900_000, maxFramerate: 30 },
-  { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 250_000, maxFramerate: 24 },
+  { rid: "a", maxBitrate: 550_000, maxFramerate: 24 },
+  { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 150_000, maxFramerate: 15 },
 ];
 /** Proximidade: quanto tempo continua recebendo depois que a pessoa se afasta. */
 const LINGER_MS = 4000;
@@ -416,7 +419,7 @@ export function useCfMedia(opts: Options) {
     const t = targetRef.current;
     if (t.kind !== "room") return "b";
     const cams = rosterRef.current.filter((r) => r.id !== myId && r.data.roomId === t.roomId && r.data.rtc?.cam).length;
-    return cams > 4 ? "b" : "a";
+    return cams > 3 ? "b" : "a";
   }, [myId]);
 
   /** Publica/para de publicar microfone, câmera e tela conforme o estado atual. */
@@ -432,7 +435,7 @@ export function useCfMedia(opts: Options) {
       if (!camTrack && s.has("cam")) await s.unpush("cam");
       if (scrTrack && !s.has("screen")) {
         await s.push("screen", scrTrack, {
-          encodings: [{ maxBitrate: 3_000_000, maxFramerate: 30 }],
+          encodings: [{ maxBitrate: 2_500_000, maxFramerate: 30 }],
           codec: "video/H264",
           degradation: "balanced",
         });

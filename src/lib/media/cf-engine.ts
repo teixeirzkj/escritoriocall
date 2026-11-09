@@ -96,6 +96,7 @@ export class CfSession {
   private byMid = new Map<string, string>();
   private counter = 0;
   private downTimer: number | null = null;
+  private connectTimer: number | null = null;
   dead = false;
 
   onRemoteTrack: (key: string, ref: RemoteRef, track: MediaStreamTrack) => void = () => {};
@@ -127,6 +128,8 @@ export class CfSession {
       if (st === "connected") {
         if (this.downTimer !== null) window.clearTimeout(this.downTimer);
         this.downTimer = null;
+        if (this.connectTimer !== null) window.clearTimeout(this.connectTimer);
+        this.connectTimer = null;
       } else if (st === "failed" || st === "closed") {
         this.kill();
       } else if (st === "disconnected" && this.downTimer === null) {
@@ -148,6 +151,8 @@ export class CfSession {
   private kill() {
     if (this.dead) return;
     this.dead = true;
+    if (this.connectTimer !== null) window.clearTimeout(this.connectTimer);
+    if (this.downTimer !== null) window.clearTimeout(this.downTimer);
     try {
       this.pc.close();
     } catch {
@@ -186,6 +191,24 @@ export class CfSession {
     });
   }
 
+  /**
+   * A primeira faixa da conexão (a "âncora" do BUNDLE) não pode ser removida: se o navegador
+   * a encerra, derruba o transporte inteiro e a sessão no Cloudflare cai (com o que publicava).
+   * Essa faixa só é encerrada do lado do Cloudflare (force) e fica parada aqui.
+   */
+  private isAnchor(mid: string) {
+    return this.pc.getTransceivers().find((t) => t.mid !== null && t.currentDirection !== "stopped")?.mid === mid;
+  }
+
+  private async forceClose(mids: string[]) {
+    if (!mids.length) return;
+    try {
+      await rtcApi({ op: "close", tk: this.tk, mids });
+    } catch {
+      /* já estava fechada */
+    }
+  }
+
   /** Falhou no meio de uma negociação: tenta desfazer; se não der, recomeça a sessão. */
   private async recover() {
     try {
@@ -195,6 +218,15 @@ export class CfSession {
     }
   }
 
+  /** Depois da primeira negociação, a conexão tem 10 s para ficar pronta; senão recomeça. */
+  private watchConnect() {
+    if (this.connectTimer !== null || this.pc.connectionState === "connected") return;
+    this.connectTimer = window.setTimeout(() => {
+      this.connectTimer = null;
+      if (this.pc.connectionState !== "connected") this.kill();
+    }, 10_000);
+  }
+
   private async applyRemoteOffer(res: TracksResponse) {
     if (!res.requiresImmediateRenegotiation || !res.sessionDescription) return;
     await this.pc.setRemoteDescription(res.sessionDescription);
@@ -202,6 +234,7 @@ export class CfSession {
     await this.pc.setLocalDescription(answer);
     await this.iceReady();
     await rtcApi({ op: "renegotiate", tk: this.tk, answer: { type: "answer", sdp: this.pc.localDescription!.sdp } });
+    this.watchConnect();
   }
 
   get publishedNames(): Partial<Record<LocalKind, string>> {
@@ -236,6 +269,7 @@ export class CfSession {
         const err = res.tracks?.find((t) => t.errorCode);
         if (err || !res.sessionDescription) throw new RtcError(502, err?.errorDescription ?? "Falha ao publicar");
         await this.pc.setRemoteDescription({ type: "answer", sdp: withDtx(res.sessionDescription.sdp) });
+        this.watchConnect();
       } catch (e) {
         await this.recover();
         try {
@@ -272,6 +306,12 @@ export class CfSession {
       if (!e) return;
       this.local.delete(kind);
       const mid = e.transceiver.mid;
+      if (mid && this.isAnchor(mid)) {
+        // Âncora: para de enviar, encerra só no Cloudflare e mantém o transceiver.
+        await e.transceiver.sender.replaceTrack(null).catch(() => {});
+        await this.forceClose([mid]);
+        return;
+      }
       try {
         e.transceiver.stop();
       } catch {
@@ -338,11 +378,16 @@ export class CfSession {
   unpull(keys: string[]): Promise<void> {
     return this.run(async () => {
       const mids: string[] = [];
+      const anchors: string[] = [];
       for (const key of keys) {
         const e = this.remote.get(key);
         if (!e) continue;
         this.remote.delete(key);
         this.byMid.delete(e.mid);
+        if (this.isAnchor(e.mid)) {
+          anchors.push(e.mid);
+          continue;
+        }
         mids.push(e.mid);
         const tr = this.pc.getTransceivers().find((t) => t.mid === e.mid);
         try {
@@ -351,6 +396,8 @@ export class CfSession {
           /* ignora */
         }
       }
+      // Âncora: encerra só no Cloudflare (ver isAnchor).
+      await this.forceClose(anchors);
       if (!mids.length) return;
       try {
         const offer = await this.pc.createOffer();
