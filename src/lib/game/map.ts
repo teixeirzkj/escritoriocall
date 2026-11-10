@@ -126,6 +126,8 @@ export type ItemType =
   | "lounger"
   | "floatRing"
   | "poolLadder"
+  /** Porta da sala de jogos em grupo (Gartic, Stop, Esconde-esconde). */
+  | "partyDoor"
   // Itens de parede / chão (vão para o fundo, sem colisão)
   | "rug"
   | "rugRound"
@@ -183,6 +185,7 @@ export const ITEM_DEFS: Record<ItemType, ItemDef> = {
   speaker: { w: 32, h: 40, body: { x: 4, y: 24, w: 24, h: 14 } },
   poolTable: { w: 96, h: 64, body: { x: 4, y: 8, w: 88, h: 52 } },
   foosball: { w: 64, h: 48, body: { x: 2, y: 10, w: 60, h: 34 } },
+  partyDoor: { w: 32, h: 48 },
   // sem colisão: dá para deitar em cima
   lounger: { w: 32, h: 64 },
   floatRing: { w: 32, h: 32, flat: true },
@@ -399,6 +402,7 @@ const CLASSIC_ITEMS: MapItem[] = [
   { type: "sofaUp", x: 44.8, y: 20.5, v: 2 },
   { type: "plantBig", x: 37.1, y: 20.4 },
   { type: "plantBig", x: 49.9, y: 20.4 },
+  { type: "partyDoor", x: 49.6, y: 16.3 },
 ];
 
 /** Chaves das salas de reunião do mapa clássico (e os padrões de nome/capacidade). */
@@ -665,6 +669,7 @@ function lazerItems(lx1: number, pool: boolean, games: boolean): MapItem[] {
         { type: "sofaUp", x: 44.8, y: 20.5, v: 2 },
         { type: "plantBig", x: 37.1, y: 20.4 },
         { type: "plantBig", x: 49.9, y: 20.4 },
+        { type: "partyDoor", x: 49.6, y: 16.3 },
       ]),
     );
   } else {
@@ -1025,7 +1030,7 @@ export function freeSeat(zoneKey: string, occupied: { x: number; y: number }[]):
 // Objetos clicáveis: sentar, abrir a geladeira, pegar café, jogar...
 // ---------------------------------------------------------------------------
 
-export type InteractionKind = "sit" | "fridge" | "coffee" | "vending" | "water" | "game";
+export type InteractionKind = "sit" | "fridge" | "coffee" | "vending" | "water" | "game" | "party";
 
 const INTERACT: Partial<Record<ItemType, { kind: InteractionKind; label: string; emoji?: string }>> = {
   stool: { kind: "sit", label: "Banqueta" },
@@ -1044,6 +1049,7 @@ const INTERACT: Partial<Record<ItemType, { kind: InteractionKind; label: string;
   foosball: { kind: "game", label: "Totó", emoji: "⚽" },
   pingPong: { kind: "game", label: "Pingue-pongue", emoji: "🏓" },
   arcade: { kind: "game", label: "Fliperama", emoji: "🕹️" },
+  partyDoor: { kind: "party", label: "Sala de jogos", emoji: "🎲" },
 };
 
 export interface Interaction {

@@ -134,7 +134,13 @@ export async function updateOffice(_prev: ActionResult, fd: FormData): Promise<A
       throw new HttpError(400, `O máximo de pessoas online por sede é ${MAX_ONLINE_OWNER}.`);
     }
     // Toda sede é privada: só entra quem foi cadastrado nela.
-    const row = { ...data, is_public: false, ...(isAdmin && fd.has("max_members") ? { max_members } : {}) };
+    const row = {
+      ...data,
+      is_public: false,
+      ...(isAdmin && fd.has("max_members") ? { max_members } : {}),
+      // Jogos em grupo: só a plataforma liga/desliga.
+      ...(isAdmin && fd.has("party_games_field") ? { party_games: fd.get("party_games") === "on" } : {}),
+    };
     const { error } = await supabaseAdmin().from("offices").update(row).eq("id", officeId);
     if (error) throw error;
     await notify(officeId, { type: "office-updated" });

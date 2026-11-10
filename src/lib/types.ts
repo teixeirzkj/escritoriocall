@@ -38,6 +38,8 @@ export interface Office {
   logo_url: string | null;
   /** Limite de usuários (null = sem limite). */
   max_members: number | null;
+  /** Jogos em grupo (Gartic, Stop, Esconde-esconde) ligados. */
+  party_games?: boolean;
   created_by: string | null;
   created_at: string;
   updated_at: string;

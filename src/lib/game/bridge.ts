@@ -129,6 +129,19 @@ export class GameBridge {
   setLocalItem(item: string | null) {
     this.local.item = item;
   }
+  /**
+   * Esconde-esconde: visão (raio em px, escuro em volta), velocidade, parado/às cegas
+   * (quem procura enquanto os outros se escondem) e quem não aparece (pegos, para os ativos).
+   */
+  hide: { radius: number; speed: number; frozen: boolean; blind: boolean; hidden: Set<string> } | null = null;
+  setHide(h: GameBridge["hide"]) {
+    this.hide = h;
+  }
+  /** Porta da sala de jogos em grupo só aparece nas sedes com os jogos ligados. */
+  partyGames = false;
+  setPartyGames(v: boolean) {
+    this.partyGames = v;
+  }
   pushJump(id: string) {
     this.jumps.push(id);
     if (this.jumps.length > 20) this.jumps.shift();

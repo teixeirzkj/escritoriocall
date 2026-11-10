@@ -31,6 +31,9 @@ import { type Booking, dueReminders, fmtTime, isMine, roomSchedule, sameDay } fr
 import { applyBoard, type BoardMsg, type BoardState, chunkStrokes, EMPTY_BOARD, isSyncResponder, type Stroke } from "@/lib/board";
 import { ItemDialog, type Treat } from "./ItemDialog";
 import { type GameBus, GameDialog, type GameTable } from "./games/GameDialog";
+import { HideSeekHud } from "./party/HideSeekHud";
+import { PartyDialog } from "./party/PartyDialog";
+import { HIDE_RULES, useParty } from "@/lib/party/useParty";
 import { INTERACTIONS } from "@/lib/game/map";
 import { RoomPrompt } from "./RoomPrompt";
 import { SettingsDialog } from "./SettingsDialog";
@@ -56,6 +59,8 @@ export interface OfficeClientProps {
     logoUrl: string | null;
     /** Fundos de câmera prontos (só a sede da Tete à tete). */
     brandBackgrounds: boolean;
+    /** Jogos em grupo (Gartic, Stop, Esconde-esconde) ligados nesta sede. */
+    partyGames: boolean;
     /** Serviço de áudio/vídeo (fixo enquanto o componente existe: a chave inclui o serviço). */
     mediaProvider: "cloudflare" | "livekit";
   };
@@ -311,6 +316,41 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   });
   const { reportMove, updatePresence, setRoomChannel, sendReaction, sendPunch, sendJump, sendGame, sendBoard } = rt;
 
+  // ---------------------------------------------------------------------------
+  // Jogos em grupo (sala de jogos)
+  // ---------------------------------------------------------------------------
+  const party = useParty({ me: { id: me.id, name: me.name }, bus: gameBus, send: sendGame, roster: rt.roster, bridge });
+  const [partyOpen, setPartyOpen] = useState(false);
+  const hideSt = party.state?.kind === "hide" && party.state.phase !== "lobby" ? party.state.hide ?? null : null;
+  const inHide = Boolean(hideSt && party.joined);
+  // Visão, velocidade e quem aparece no esconde-esconde.
+  useEffect(() => {
+    if (!hideSt || !party.joined || hideSt.phase === "over" || hideSt.caught.includes(me.id)) {
+      bridge.setHide(null);
+      return;
+    }
+    const seeker = hideSt.seeker === me.id;
+    const rules = seeker ? HIDE_RULES.seeker : HIDE_RULES.hider;
+    bridge.setHide({
+      radius: rules.radius,
+      speed: rules.speed,
+      frozen: seeker && hideSt.phase === "hiding",
+      blind: seeker && hideSt.phase === "hiding",
+      hidden: new Set(hideSt.caught),
+    });
+  }, [bridge, hideSt, party.joined, me.id]);
+  useEffect(() => () => bridge.setHide(null), [bridge]);
+  // Começou uma partida: todo mundo vai para a porta da sala de jogos.
+  const hideStartRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = party.state?.id;
+    if (!inHide || !id || hideSt?.phase !== "hiding" || hideStartRef.current === id + (party.state?.feed[0]?.n ?? "")) return;
+    hideStartRef.current = id + (party.state?.feed[0]?.n ?? "");
+    const door = INTERACTIONS.find((i) => i.kind === "party");
+    if (door) bridge.teleport(door.x + (Math.random() * 60 - 30), door.y + 20, "down");
+    setPartyOpen(false);
+  }, [inHide, hideSt?.phase, party.state, bridge]);
+
   // Espaço é do jogo (pular, medir a força na sinuca): se um botão ficou selecionado depois
   // de um clique, o navegador o acionaria de novo (ex.: desligar o microfone ao pular).
   useEffect(() => {
@@ -416,6 +456,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     const host = gameHostRef.current;
     if (!host) return;
     bridge.setProximityRadius(office.proximityRadius);
+    bridge.setPartyGames(office.partyGames);
     bridge.setShowNames(initialSettings.show_names);
     // Celular: começa mais afastado para enxergar mais do escritório.
     const initialZoom = window.innerWidth >= 1800 ? 1.5 : window.innerWidth < 640 ? 0.75 : 1;
@@ -436,7 +477,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       gameRef.current?.destroy();
       gameRef.current = null;
     };
-  }, [bridge, office.proximityRadius, initialSettings.show_names]);
+  }, [bridge, office.proximityRadius, office.partyGames, initialSettings.show_names]);
 
   // Eventos da cena -> rede/UI
   useEffect(() => {
@@ -893,6 +934,11 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       onItemClick: (it) => {
         if (meetingIdRef.current) {
           toast("Saia da reunião para usar isso.", "info");
+          return;
+        }
+        if (it.kind === "party") {
+          bridge.teleport(it.x, it.y, it.dir);
+          setPartyOpen(true);
           return;
         }
         bridge.teleport(it.x, it.y, it.dir);
@@ -1452,6 +1498,8 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         onRetryMedia={media.retry}
         onReload={() => window.location.reload()}
       />
+      {inHide && party.state?.hide && <HideSeekHud party={party} meId={me.id} onOpen={() => setPartyOpen(true)} />}
+      {partyOpen && office.partyGames && <PartyDialog party={party} me={{ id: me.id, name: me.name }} onClose={() => setPartyOpen(false)} />}
       {gameTable && (
         <GameDialog
           table={gameTable}

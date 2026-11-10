@@ -106,6 +106,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
         inviteCode: null,
         logoUrl: office.logo_url || null,
         brandBackgrounds: office.slug === "sede",
+        partyGames: Boolean((office as unknown as { party_games?: boolean }).party_games),
         mediaProvider: provider,
       }}
       rooms={roomInfos}

@@ -89,6 +89,8 @@ export class OfficeScene extends Phaser.Scene {
 
     // Móveis com ordenação por profundidade.
     for (const it of spriteItems()) {
+      // Porta dos jogos em grupo: só nas sedes com os jogos ligados.
+      if (it.type === "partyDoor" && !this.bridge.partyGames) continue;
       const key = itemTextureKey(it);
       if (!this.textures.exists(key)) this.textures.addCanvas(key, drawItemCanvas(it));
       const def = ITEM_DEFS[it.type];
@@ -465,6 +467,8 @@ export class OfficeScene extends Phaser.Scene {
     if (this.deskVersion !== this.bridge.deskVersion) this.drawDeskLabels();
     if (this.decorVersion !== this.bridge.roomDecorVersion) this.drawRoomDecor();
 
+    this.updateDarkness();
+
     // Raio de proximidade
     const g = this.radiusGfx;
     g.clear();
@@ -514,13 +518,14 @@ export class OfficeScene extends Phaser.Scene {
       this.bridge.pendingTeleport = null;
     }
 
-    const input = this.diving ? { x: 0, y: 0 } : this.readInput();
+    const input = this.diving || this.bridge.hide?.frozen ? { x: 0, y: 0 } : this.readInput();
     const moving = input.x !== 0 || input.y !== 0;
     let dir = L.dir;
     if (moving) {
       if (Math.abs(input.x) > Math.abs(input.y)) dir = input.x < 0 ? "left" : "right";
       else dir = input.y < 0 ? "up" : "down";
-      const next = moveWithCollision(this.grid, L.x, L.y, input.x * SPEED * dt, input.y * SPEED * dt);
+      const sp = SPEED * (this.bridge.hide?.speed ?? 1);
+      const next = moveWithCollision(this.grid, L.x, L.y, input.x * sp * dt, input.y * sp * dt);
       L.x = next.x;
       L.y = next.y;
     }
@@ -580,6 +585,12 @@ export class OfficeScene extends Phaser.Scene {
       }
       this.refreshAvatar(a, withBadge(r.name, r.badge), r.avatar);
       this.updateHeld(a, r.item);
+      // Esconde-esconde: quem já foi pego some para quem ainda está jogando.
+      const ghost = Boolean(this.bridge.hide?.hidden.has(r.id));
+      if (a.container.visible === ghost) {
+        a.container.setVisible(!ghost);
+        a.tag.setVisible(!ghost);
+      }
       const c = a.container;
       // Entre as atualizações (4/s), continua o movimento na mesma direção e velocidade.
       const ahead = r.moving && r.recvAt ? Math.min(250, Date.now() - r.recvAt) : 0;
@@ -679,6 +690,55 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private diving = false;
+
+  // --- Esconde-esconde: escuro em volta com um círculo de visão --------------------
+  private darkImg: Phaser.GameObjects.Image | null = null;
+  private darkRects: Phaser.GameObjects.Rectangle[] = [];
+  private updateDarkness() {
+    const h = this.bridge.hide;
+    if (!h) {
+      if (this.darkImg?.visible) {
+        this.darkImg.setVisible(false);
+        for (const r of this.darkRects) r.setVisible(false);
+      }
+      return;
+    }
+    if (!this.darkImg) {
+      const key = "visao";
+      if (!this.textures.exists(key)) {
+        const c = document.createElement("canvas");
+        c.width = c.height = 512;
+        const ctx = c.getContext("2d")!;
+        const grd = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
+        grd.addColorStop(0, "rgba(4,6,16,0)");
+        grd.addColorStop(0.55, "rgba(4,6,16,0.05)");
+        grd.addColorStop(0.85, "rgba(4,6,16,0.75)");
+        grd.addColorStop(1, "rgba(4,6,16,0.97)");
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, 512, 512);
+        this.textures.addCanvas(key, c);
+      }
+      // Acima de tudo (inclusive nomes), para esconder quem está no escuro.
+      this.darkImg = this.add.image(0, 0, key).setDepth(2_000_000);
+      this.darkRects = Array.from({ length: 4 }, () => this.add.rectangle(0, 0, 10, 10, 0x040610, 0.97).setOrigin(0, 0).setDepth(2_000_000));
+    }
+    const view = this.cameras.main.worldView;
+    const pad = 400;
+    const L = { x: this.me.container.x, y: this.me.container.y - 16 };
+    const r = h.blind ? 0 : h.radius;
+    this.darkImg.setVisible(!h.blind).setPosition(L.x, L.y).setDisplaySize(r * 2, r * 2);
+    const x0 = view.x - pad;
+    const y0 = view.y - pad;
+    const x1 = view.right + pad;
+    const y1 = view.bottom + pad;
+    const [top, bottom, left, right] = this.darkRects;
+    const vis = (rect: Phaser.GameObjects.Rectangle, x: number, y: number, w: number, hh: number) =>
+      rect.setVisible(true).setPosition(x, y).setSize(Math.max(0, w), Math.max(0, hh));
+    vis(top, x0, y0, x1 - x0, L.y - r - y0);
+    vis(bottom, x0, L.y + r, x1 - x0, y1 - (L.y + r));
+    vis(left, x0, L.y - r, L.x - r - x0, r * 2);
+    vis(right, L.x + r, L.y - r, x1 - (L.x + r), r * 2);
+  }
 
   private hop(a: Avatar, duration = 320) {
     if (a.jumping) return;

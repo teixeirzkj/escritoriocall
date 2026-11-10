@@ -812,8 +812,26 @@ function paintCabinet(p: P) {
   }
 }
 
+/** Porta da sala de jogos: porta roxa com placa e dado. */
+function paintPartyDoor(p: P) {
+  p.r(1, 2, 14, 22, OUTLINE);
+  p.r(2, 3, 12, 20, "#6d28d9");
+  p.r(3, 4, 10, 18, "#7c3aed");
+  p.r(4, 5, 8, 7, "#8b5cf6");
+  p.r(4, 13, 8, 8, "#8b5cf6");
+  p.r(11, 13, 1, 2, "#facc15");
+  // placa com dado
+  p.r(3, 0, 10, 5, OUTLINE);
+  p.r(4, 1, 8, 3, "#fef3c7");
+  p.r(5, 2, 1, 1, "#1f2937");
+  p.r(7, 2, 1, 1, "#1f2937");
+  p.r(10, 2, 1, 1, "#1f2937");
+}
+
 function paintItem(p: P, type: ItemType, w: number, h: number, v: number) {
   switch (type) {
+    case "partyDoor":
+      return paintPartyDoor(p);
     case "desk":
       return paintDesk(p, false, v);
     case "deskFlip":

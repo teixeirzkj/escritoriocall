@@ -445,6 +445,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               <Labeled label="Limite de usuários (plano)" hint="Só a plataforma vê e altera. Vazio = sem limite.">
                 <input name="max_members" type="number" min={1} max={1000} defaultValue={office.max_members ?? ""} className="input h-10 text-sm" />
               </Labeled>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm text-white">
+                <input type="hidden" name="party_games_field" value="1" />
+                <input type="checkbox" name="party_games" defaultChecked={Boolean(office.party_games)} className="h-4 w-4 accent-[var(--amber)]" />
+                Sala de jogos em grupo (Gartic, Stop, Esconde-esconde)
+              </label>
             </div>
           )}
         </ActionForm>

@@ -86,7 +86,9 @@ export type GameMsg =
   /** Sinuca 8 ball: mira, tacada e estado da mesa (validado no componente). */
   | { k: "pool"; table: string; to: string; d: unknown }
   /** Fliperama: transmissão para quem assiste ("*") e pedido de transmissão. */
-  | { k: "arcade"; table: string; to: string; d: unknown };
+  | { k: "arcade"; table: string; to: string; d: unknown }
+  /** Jogos em grupo (Gartic, Stop, Esconde-esconde): lobby, estado e ações. */
+  | { k: "party"; table: string; to: string; d: unknown };
 
 /** Reação rápida (emoji) publicada no canal do escritório. */
 export interface ReactionMsg {
