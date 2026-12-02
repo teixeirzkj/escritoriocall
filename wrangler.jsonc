@@ -1,0 +1,36 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"main": ".open-next/worker.js",
+	"name": "andar-escritorio",
+	"account_id": "f3e7245919cc3a39981902f7c9d31007",
+	"compatibility_date": "2026-11-25",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"services": [
+		{
+			// Self-reference service binding, the service name must match the worker name
+			// see https://opennext.js.org/cloudflare/caching
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "andar-escritorio"
+		}
+	],
+	"r2_buckets": [
+		// R2 incremental cache (revalidatePath das server actions)
+		// See https://opennext.js.org/cloudflare/caching
+		{
+			"binding": "NEXT_INC_CACHE_R2_BUCKET",
+			"bucket_name": "andar-escritorio-opennext-cache"
+		}
+	],
+	// ID da versão publicada (usado em /api/version para avisar abas antigas de versão nova)
+	"version_metadata": {
+		"binding": "CF_VERSION_METADATA"
+	},
+	"observability": {
+		"enabled": true
+	}
+	// Variáveis de ambiente: todas como secrets (wrangler secret bulk). Não use "vars" vazias.
+}

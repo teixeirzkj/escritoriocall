@@ -48,3 +48,8 @@ supabase/.temp
 AGENTS.md
 CLAUDE.md
 .claude/
+
+# cloudflare (opennext)
+.open-next
+.wrangler
+.dev.vars*

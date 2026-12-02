@@ -1,11 +1,13 @@
 import "server-only";
-import Ably from "ably";
+// Variante modular (fetch) do Ably: roda no Cloudflare Workers e no Node. A variante padrão
+// para Node carrega o msgpack/bops, que usa `new Function` (proibido no Workers).
+import { BaseRest, FetchRequest } from "ably/modular";
 import { serverAbly } from "@/lib/env";
 
-let rest: Ably.Rest | null = null;
+let rest: BaseRest | null = null;
 
-export function ablyRest(): Ably.Rest {
-  if (!rest) rest = new Ably.Rest({ key: serverAbly().apiKey });
+export function ablyRest(): BaseRest {
+  if (!rest) rest = new BaseRest({ key: serverAbly().apiKey, plugins: { FetchRequest } });
   return rest;
 }
 
