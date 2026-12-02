@@ -451,7 +451,7 @@ async function seatsUsed(officeId: string): Promise<number> {
 }
 
 function accessText(officeName: string, email: string, password: string) {
-  const site = process.env.NEXT_PUBLIC_SITE_URL || "https://fredyescritorio.vercel.app";
+  const site = process.env.NEXT_PUBLIC_SITE_URL || "https://escritoriovirtual.teteatete.com.br";
   return `Acesso ao escritório virtual ${officeName}\nSite: ${site}/entrar\nE-mail: ${email}\nSenha provisória: ${password}\n(no primeiro acesso você escolhe uma senha nova)`;
 }
 
