@@ -44,6 +44,7 @@ import { MeetingRoom } from "./MeetingRoom";
 import { type MusicSnapshot, RoomSpeaker } from "./RoomSpeaker";
 import { ProximityStrip } from "./VideoTiles";
 import { Toasts, useToasts } from "./Toasts";
+import { reportMapIssue } from "@/lib/game/health";
 
 export interface OfficeClientProps {
   office: {
@@ -109,6 +110,8 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   const gameHostRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<GameHandle | null>(null);
   const [gameReady, setGameReady] = useState(false);
+  /** O mapa parou de desenhar e não se recuperou sozinho: mostra o botão "Recarregar mapa". */
+  const [mapFailed, setMapFailed] = useState(false);
   const [zoneKey, setZoneKey] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
   const [chatThread, setChatThread] = useState<ThreadKey>("office");
@@ -464,20 +467,27 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     bridge.setHandlers({
       onReady: () => {
         setGameReady(true);
-        setZoom(initialZoom);
+        setMapFailed(false);
+        // Recriado (recuperação do mapa): mantém o zoom que a pessoa estava usando.
+        setZoom(bridge.zoom);
       },
       onPinchZoom: (z) => setZoom(z),
     });
     void import("@/lib/game/createGame").then(({ createGame }) => {
       if (cancelled) return;
-      gameRef.current = createGame(host, bridge);
+      gameRef.current = createGame(host, bridge, {
+        onIssue: (issue) => {
+          reportMapIssue(office.id, issue);
+          if (issue.event === "map-failed") setMapFailed(true);
+        },
+      });
     });
     return () => {
       cancelled = true;
       gameRef.current?.destroy();
       gameRef.current = null;
     };
-  }, [bridge, office.proximityRadius, office.partyGames, initialSettings.show_names]);
+  }, [bridge, office.id, office.proximityRadius, office.partyGames, initialSettings.show_names]);
 
   // Eventos da cena -> rede/UI
   useEffect(() => {
@@ -1300,6 +1310,24 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
             <span className="loader-pixel" aria-hidden />
             Montando o escritório…
           </div>
+        </div>
+      )}
+      {mapFailed && (
+        <div
+          role="status"
+          className="absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-white/10 bg-[var(--panel)]/95 px-4 py-2.5 text-sm shadow-xl"
+        >
+          <span className="text-[var(--muted)]">O mapa parou de aparecer. Áudio e vídeo continuam funcionando.</span>
+          <button
+            type="button"
+            className="btn-primary whitespace-nowrap px-3 py-1.5 text-xs"
+            onClick={() => {
+              setMapFailed(false);
+              gameRef.current?.reload();
+            }}
+          >
+            Recarregar mapa
+          </button>
         </div>
       )}
 

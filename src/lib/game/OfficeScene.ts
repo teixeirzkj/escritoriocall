@@ -3,7 +3,9 @@ import { avatarKey, type AvatarConfig } from "@/lib/avatar";
 import { CHAR_H, CHAR_W, DIRS, drawCharacterSheet, frameRect, type Dir } from "./art/characters";
 import { drawBackground, drawItemCanvas, drawRoomFloor, itemTextureKey, spriteItems } from "./art/environment";
 import { PLAIN_PLATE, roomPalette } from "@/lib/brand";
+import { ctx2d, makeCanvas } from "./art/util";
 import type { GameBridge } from "./bridge";
+import type { MapIssue } from "./health";
 import {
   buildCollisionGrid,
   DESK_SEATS,
@@ -71,20 +73,32 @@ export class OfficeScene extends Phaser.Scene {
   private decorVersion = -1;
   private decorObjs: Phaser.GameObjects.GameObject[] = [];
   private logoFailed = new Set<string>();
+  /** Tentativas de carregar cada logo (tenta de novo algumas vezes antes de desistir). */
+  private logoTries = new Map<string, number>();
+  /** Logos esperando a próxima tentativa. */
+  private logoWaiting = new Set<string>();
+  /** Texturas desenhadas por código e como redesenhar cada uma (recuperação depois de a GPU reiniciar). */
+  private painters = new Map<string, () => HTMLCanvasElement>();
+  /** Um ponto não transparente de algumas texturas, para conferir se o desenho foi apagado. */
+  private probes = new Map<string, { x: number; y: number }>();
+  private onIssue?: (issue: MapIssue) => void;
+  private onCreated?: () => void;
 
   constructor() {
     super("office");
   }
 
-  init(data: { bridge: GameBridge }) {
+  init(data: { bridge: GameBridge; onIssue?: (issue: MapIssue) => void; onCreated?: () => void }) {
     this.bridge = data.bridge;
+    this.onIssue = data.onIssue;
+    this.onCreated = data.onCreated;
   }
 
   create() {
     this.grid = buildCollisionGrid();
 
     // Fundo (pisos, paredes, tapetes, quadros) pré-renderizado.
-    if (!this.textures.exists("bg")) this.textures.addCanvas("bg", drawBackground());
+    this.paint("bg", drawBackground);
     this.add.image(0, 0, "bg").setOrigin(0, 0).setDepth(-10);
 
     // Móveis com ordenação por profundidade.
@@ -92,7 +106,7 @@ export class OfficeScene extends Phaser.Scene {
       // Porta dos jogos em grupo: só nas sedes com os jogos ligados.
       if (it.type === "partyDoor" && !this.bridge.partyGames) continue;
       const key = itemTextureKey(it);
-      if (!this.textures.exists(key)) this.textures.addCanvas(key, drawItemCanvas(it));
+      this.paint(key, () => drawItemCanvas(it));
       const def = ITEM_DEFS[it.type];
       const x = Math.round(it.x * TILE);
       const y = Math.round(it.y * TILE);
@@ -204,8 +218,106 @@ export class OfficeScene extends Phaser.Scene {
       window.removeEventListener("blur", endPan);
     });
 
+    // Conferência do desenho: ao voltar para a aba e a cada minuto.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      this.refreshTexts();
+      this.selfCheck();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const check = window.setInterval(() => this.selfCheck(), 60_000);
+    this.events.once("destroy", () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(check);
+      if (this.restoreTimer !== null) window.clearTimeout(this.restoreTimer);
+    });
+
     this.emitZone(true);
+    this.onCreated?.();
     this.bridge.onReady?.();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Texturas feitas por código e recuperação depois de a placa de vídeo reiniciar
+  // ---------------------------------------------------------------------------
+
+  /** Cria (uma vez) a textura a partir de um canvas desenhado por código e guarda como redesenhá-la. */
+  private paint(key: string, draw: () => HTMLCanvasElement): Phaser.Textures.Texture | null {
+    this.painters.set(key, draw);
+    if (this.textures.exists(key)) return this.textures.get(key);
+    const canvas = draw();
+    const tex = this.textures.addCanvas(key, canvas);
+    if (key === "bg" || key.startsWith("char:")) {
+      const p = findProbe(canvas);
+      if (p) this.probes.set(key, p);
+    }
+    return tex;
+  }
+
+  private restoreTimer: number | null = null;
+
+  /** O WebGL voltou: o Phaser já reenviou as texturas; redesenha tudo por garantia. */
+  onContextRestored() {
+    this.recoverTextures("webgl-restored");
+    // O canvas 2D dos textos pode voltar um pouco depois do WebGL: redesenha de novo.
+    if (this.restoreTimer !== null) window.clearTimeout(this.restoreTimer);
+    this.restoreTimer = window.setTimeout(() => {
+      this.restoreTimer = null;
+      this.refreshTexts();
+      this.selfCheck();
+    }, 1500);
+  }
+
+  /** Redesenha as texturas feitas por código e os textos, e reenvia tudo para a placa de vídeo. */
+  recoverTextures(reason: string) {
+    const t0 = performance.now();
+    for (const [key, draw] of this.painters) {
+      if (!this.textures.exists(key)) continue;
+      const src = this.textures.get(key).source[0];
+      const canvas = src?.image;
+      if (!(canvas instanceof HTMLCanvasElement)) continue;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) continue;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(draw(), 0, 0);
+      src.update();
+    }
+    this.refreshTexts();
+    this.onIssue?.({ event: "textures-rebuilt", detail: reason, ms: performance.now() - t0 });
+  }
+
+  /** Redesenha todos os textos (nomes, placas, mesas). O canvas deles é do Phaser. */
+  private refreshTexts() {
+    const walk = (list: Phaser.GameObjects.GameObject[]) => {
+      for (const o of list) {
+        if (o instanceof Phaser.GameObjects.Text) o.updateText();
+        else if (o instanceof Phaser.GameObjects.Container) walk(o.list);
+      }
+    };
+    walk(this.children.list);
+  }
+
+  /** Texturas cujo ponto de conferência ficou transparente (desenho apagado). */
+  private blankTextures(): string[] {
+    const out: string[] = [];
+    for (const [key, p] of this.probes) {
+      if (!this.textures.exists(key)) continue;
+      const img = this.textures.get(key).getSourceImage();
+      if (!(img instanceof HTMLCanvasElement)) continue;
+      const ctx = img.getContext("2d");
+      if (ctx && ctx.getImageData(p.x, p.y, 1, 1).data[3] === 0) out.push(key);
+    }
+    return out;
+  }
+
+  /** Confere se o desenho do mapa sumiu; se sumiu, redesenha (e avisa se não adiantou). */
+  selfCheck() {
+    const blank = this.blankTextures();
+    if (!blank.length) return;
+    this.onIssue?.({ event: "textures-blank", detail: blank.slice(0, 3).join(",") });
+    this.recoverTextures("blank-check");
+    const still = this.blankTextures();
+    if (still.length) this.onIssue?.({ event: "textures-still-blank", detail: still.slice(0, 3).join(",") });
   }
 
   private pinch: { d: number; z: number; mx: number; my: number } | null = null;
@@ -288,7 +400,7 @@ export class OfficeScene extends Phaser.Scene {
   private ensureCharTexture(avatar: AvatarConfig): string {
     const key = `char:${avatarKey(avatar)}`;
     if (this.textures.exists(key)) return key;
-    const tex = this.textures.addCanvas(key, drawCharacterSheet(avatar));
+    const tex = this.paint(key, () => drawCharacterSheet(avatar));
     if (!tex) return key;
     for (const dir of DIRS) {
       for (let f = 0; f < 3; f++) {
@@ -705,10 +817,9 @@ export class OfficeScene extends Phaser.Scene {
     }
     if (!this.darkImg) {
       const key = "visao";
-      if (!this.textures.exists(key)) {
-        const c = document.createElement("canvas");
-        c.width = c.height = 512;
-        const ctx = c.getContext("2d")!;
+      this.paint(key, () => {
+        const c = makeCanvas(512, 512);
+        const ctx = ctx2d(c);
         const grd = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
         grd.addColorStop(0, "rgba(4,6,16,0)");
         grd.addColorStop(0.55, "rgba(4,6,16,0.05)");
@@ -716,8 +827,8 @@ export class OfficeScene extends Phaser.Scene {
         grd.addColorStop(1, "rgba(4,6,16,0.97)");
         ctx.fillStyle = grd;
         ctx.fillRect(0, 0, 512, 512);
-        this.textures.addCanvas(key, c);
-      }
+        return c;
+      });
       // Acima de tudo (inclusive nomes), para esconder quem está no escuro.
       this.darkImg = this.add.image(0, 0, key).setDepth(2_000_000);
       this.darkRects = Array.from({ length: 4 }, () => this.add.rectangle(0, 0, 10, 10, 0x040610, 0.97).setOrigin(0, 0).setDepth(2_000_000));
@@ -853,7 +964,7 @@ export class OfficeScene extends Phaser.Scene {
     const logoTex = (url: string) => {
       const key = `marca:${url}`;
       if (this.textures.exists(key)) return key;
-      if (!this.logoFailed.has(key)) toLoad.set(key, url);
+      if (!this.logoFailed.has(key) && !this.logoWaiting.has(key)) toLoad.set(key, url);
       return null;
     };
 
@@ -867,9 +978,7 @@ export class OfficeScene extends Phaser.Scene {
       // Piso da sala na cor do setor (carpete e tapete).
       if (theme && r.theme) {
         const key = `piso:${r.zoneKey}:${r.theme}`;
-        if (!this.textures.exists(key)) {
-          this.textures.addCanvas(key, drawRoomFloor(zone.x1, zone.y1, zone.x2, zone.y2, theme.floor, theme.rug));
-        }
+        this.paint(key, () => drawRoomFloor(zone.x1, zone.y1, zone.x2, zone.y2, theme.floor, theme.rug));
         this.decorObjs.push(this.add.image(zone.x1 * TILE, zone.y1 * TILE, key).setOrigin(0, 0).setDepth(-9));
       }
 
@@ -932,15 +1041,32 @@ export class OfficeScene extends Phaser.Scene {
     if (toLoad.size) {
       // Logos enviadas ficam no Storage (outro domínio).
       this.load.setCORS("anonymous");
-      for (const [key, url] of toLoad) this.load.image(key, url);
-      const onError = (f: { key: string }) => this.logoFailed.add(f.key);
-      this.load.on("loaderror", onError);
+      for (const [key, url] of toLoad) {
+        const tries = this.logoTries.get(key) ?? 0;
+        // Nova tentativa com outro endereço, para não reaproveitar uma resposta de erro guardada.
+        this.load.image(key, tries ? `${url}${url.includes("?") ? "&" : "?"}tentativa=${tries}` : url);
+      }
       this.load.once("complete", () => {
-        this.load.off("loaderror", onError);
-        for (const key of toLoad.keys()) {
+        if (!this.sys.isActive()) return;
+        for (const [key, url] of toLoad) {
           // Logos são imagens: filtro suave (o resto do jogo é pixel art).
-          if (this.textures.exists(key)) this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
-          else this.logoFailed.add(key);
+          if (this.textures.exists(key)) {
+            this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+            continue;
+          }
+          // Falhou (rede, Storage fora do ar): tenta de novo em 5 s, 20 s e 60 s.
+          const tries = (this.logoTries.get(key) ?? 0) + 1;
+          this.logoTries.set(key, tries);
+          if (tries > 3) {
+            this.logoFailed.add(key);
+            this.onIssue?.({ event: "logo-failed", detail: url.slice(0, 200) });
+            continue;
+          }
+          this.logoWaiting.add(key);
+          this.time.delayedCall([5_000, 20_000, 60_000][tries - 1], () => {
+            this.logoWaiting.delete(key);
+            this.decorVersion = -1;
+          });
         }
         this.decorVersion = -1;
       });
@@ -956,6 +1082,20 @@ export class OfficeScene extends Phaser.Scene {
 }
 
 export const CHARACTER_SIZE = { w: CHAR_W, h: CHAR_H };
+
+/** Procura um ponto não transparente do canvas (numa grade 7×7). */
+function findProbe(canvas: HTMLCanvasElement): { x: number; y: number } | null {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !canvas.width || !canvas.height) return null;
+  for (let i = 1; i < 8; i++) {
+    for (let j = 1; j < 8; j++) {
+      const x = Math.floor((canvas.width * i) / 8);
+      const y = Math.floor((canvas.height * j) / 8);
+      if (ctx.getImageData(x, y, 1, 1).data[3] > 0) return { x, y };
+    }
+  }
+  return null;
+}
 
 function withBadge(name: string, badge: string) {
   return badge ? `${badge} ${name}` : name;

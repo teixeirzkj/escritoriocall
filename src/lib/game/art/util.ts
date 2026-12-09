@@ -9,8 +9,15 @@ export function makeCanvas(w: number, h: number): HTMLCanvasElement {
   return c;
 }
 
+/**
+ * Contexto 2D na memória comum (CPU), não na placa de vídeo.
+ * Os canvas daqui viram texturas do mapa. Num canvas acelerado pela GPU, o navegador apaga o
+ * conteúdo quando a placa de vídeo reinicia (suspensão, troca de monitor, driver, falta de
+ * memória de vídeo); o Phaser então reenviava esses canvas vazios e o mapa ficava "todo azul".
+ * Com `willReadFrequently` o canvas fica na CPU e sobrevive ao reinício da GPU.
+ */
 export function ctx2d(c: HTMLCanvasElement): Ctx {
-  const ctx = c.getContext("2d");
+  const ctx = c.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("Canvas 2D indisponível");
   ctx.imageSmoothingEnabled = false;
   return ctx;
