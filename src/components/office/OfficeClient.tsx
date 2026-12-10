@@ -1349,6 +1349,8 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         onAgenda={() => setAgendaOpen(true)}
         onInvite={office.inviteCode ? () => setInviteOpen(true) : null}
         agendaCount={myTodayCount}
+        noise={media.noise}
+        onNoise={(on) => void media.setNoiseSuppression(on)}
       />
 
       {inMeeting && meetingRoom ? (

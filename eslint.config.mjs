@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Saída do build do Cloudflare (OpenNext / wrangler).
     ".open-next/**",
     ".wrangler/**",
+    // Supressor de ruído (RNNoise): arquivos prontos da biblioteca, copiados para /public.
+    "public/noise/**",
   ]),
 ]);
 

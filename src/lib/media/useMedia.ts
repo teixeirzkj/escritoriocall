@@ -2,6 +2,7 @@
 
 import {
   DisconnectReason,
+  type LocalAudioTrack,
   type LocalTrackPublication,
   type LocalVideoTrack,
   type Participant,
@@ -16,6 +17,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProximityResult } from "@/lib/game/proximity";
 import { setSoundsDeafened } from "@/lib/sounds";
 import { type BackgroundEffect, BLUR_RADIUS, imageFor, loadEffect, saveEffect } from "./backgrounds";
+import {
+  loadNoisePref,
+  noiseAudioContext,
+  noiseState,
+  type NoiseStatus,
+  RnnoiseTrackProcessor,
+  rnnoiseSupported,
+  saveNoisePref,
+} from "./noise";
 
 export type MediaStatus =
   | "idle"
@@ -84,7 +94,7 @@ interface Options {
  *  - modo "room": sala de reunião isolada (quem está fora não ouve).
  */
 export function useMedia(opts: Options) {
-  const { officeId } = opts;
+  const { officeId, myId } = opts;
   const [status, setStatus] = useState<MediaStatus>("idle");
   const [target, setTarget] = useState<MediaTarget>({ kind: "proximity" });
   const [mic, setMic] = useState(opts.initialMic);
@@ -110,6 +120,12 @@ export function useMedia(opts: Options) {
   }, [background]);
 
   const roomRef = useRef<Room | null>(null);
+  const [noiseStatus, setNoiseStatus] = useState<NoiseStatus>({ enabled: true, state: "ready" });
+  const noiseOnRef = useRef(true);
+  const noiseFailedRef = useRef(false);
+  const noiseSeqRef = useRef(0);
+  const noiseWaitRef = useRef<(() => void) | null>(null);
+  const applyNoiseRef = useRef<(() => Promise<void>) | null>(null);
   const desiredRef = useRef({ mic: opts.initialMic, cam: opts.initialCam });
   const proximityRef = useRef<Map<string, ProximityResult>>(new Map());
   const targetRef = useRef<MediaTarget>({ kind: "proximity" });
@@ -264,6 +280,95 @@ export function useMedia(opts: Options) {
     [applyBackground],
   );
 
+  // ---------------------------------------------------------------------------
+  // Supressor de ruído (RNNoise como processador da faixa do microfone)
+  // ---------------------------------------------------------------------------
+  const updateNoiseStatus = useCallback(() => {
+    const track = micTrackOf(roomRef.current);
+    const proc = track?.getProcessor();
+    const processing = proc instanceof RnnoiseTrackProcessor && proc.running;
+    const st: NoiseStatus = {
+      enabled: noiseOnRef.current,
+      state: noiseState({
+        enabled: noiseOnRef.current,
+        supported: rnnoiseSupported(),
+        failed: noiseFailedRef.current,
+        hasMic: Boolean(track),
+        processing,
+        pending: Boolean(track) && !processing,
+      }),
+    };
+    setNoiseStatus((p) => (p.enabled === st.enabled && p.state === st.state ? p : st));
+  }, []);
+
+  const applyNoise = useCallback(async () => {
+    const seq = ++noiseSeqRef.current;
+    noiseWaitRef.current?.();
+    noiseWaitRef.current = null;
+    const track = micTrackOf(roomRef.current);
+    const want = noiseOnRef.current && rnnoiseSupported() && !noiseFailedRef.current;
+    try {
+      if (!track) return;
+      const cur = track.getProcessor();
+      if (!want) {
+        if (cur) await track.stopProcessor();
+        return;
+      }
+      if (cur instanceof RnnoiseTrackProcessor && cur.running) return;
+      if (cur) await track.stopProcessor();
+      updateNoiseStatus();
+      await track.setAudioContext(await noiseAudioContext());
+      const proc = new RnnoiseTrackProcessor();
+      await track.setProcessor(proc);
+      if (seq !== noiseSeqRef.current || proc.running) return;
+      // O navegador segura o áudio até o primeiro clique: volta ao microfone e tenta depois dele.
+      await track.stopProcessor();
+      const again = () => {
+        noiseWaitRef.current?.();
+        void applyNoiseRef.current?.();
+      };
+      window.addEventListener("pointerdown", again);
+      window.addEventListener("keydown", again);
+      noiseWaitRef.current = () => {
+        window.removeEventListener("pointerdown", again);
+        window.removeEventListener("keydown", again);
+        noiseWaitRef.current = null;
+      };
+    } catch (e) {
+      console.warn("[supressor de ruído] usando só o filtro do navegador:", e);
+      noiseFailedRef.current = true;
+      await track?.stopProcessor().catch(() => {});
+    } finally {
+      if (seq === noiseSeqRef.current) updateNoiseStatus();
+    }
+  }, [updateNoiseStatus]);
+  useEffect(() => {
+    applyNoiseRef.current = applyNoise;
+  }, [applyNoise]);
+
+  /** Botão do menu superior: liga/desliga o supressor de ruído (sem derrubar a chamada). */
+  const setNoiseSuppression = useCallback(
+    (on: boolean) => {
+      noiseOnRef.current = on;
+      saveNoisePref(myId, on);
+      if (on) noiseFailedRef.current = false;
+      updateNoiseStatus();
+      return applyNoise();
+    },
+    [myId, applyNoise, updateNoiseStatus],
+  );
+
+  useEffect(() => {
+    noiseOnRef.current = loadNoisePref(myId);
+    updateNoiseStatus();
+    const seqRef = noiseSeqRef;
+    const waitRef = noiseWaitRef;
+    return () => {
+      seqRef.current++;
+      waitRef.current?.();
+    };
+  }, [myId, updateNoiseStatus]);
+
   const connectInner = useCallback(
     async (t: MediaTarget, seq: number): Promise<boolean> => {
       await disconnect();
@@ -405,7 +510,10 @@ export function useMedia(opts: Options) {
 
       // Restaura microfone/câmera desejados.
       try {
-        if (desiredRef.current.mic) await room.localParticipant.setMicrophoneEnabled(true);
+        if (desiredRef.current.mic) {
+          await room.localParticipant.setMicrophoneEnabled(true);
+          void applyNoise();
+        }
       } catch (e) {
         desiredRef.current.mic = false;
         setMic(false);
@@ -425,7 +533,7 @@ export function useMedia(opts: Options) {
       rebuild();
       return true;
     },
-    [officeId, disconnect, rebuild, applyFor, applyAll, applyBackground],
+    [officeId, disconnect, rebuild, applyFor, applyAll, applyBackground, applyNoise],
   );
 
   const connect = useCallback(
@@ -513,6 +621,7 @@ export function useMedia(opts: Options) {
       if (!room) return next;
       try {
         await room.localParticipant.setMicrophoneEnabled(next);
+        if (next) void applyNoise();
       } catch (e) {
         desiredRef.current.mic = false;
         setMic(false);
@@ -522,7 +631,7 @@ export function useMedia(opts: Options) {
       rebuild();
       return next;
     },
-    [rebuild],
+    [rebuild, applyNoise],
   );
 
   const setDeaf = useCallback(
@@ -709,7 +818,13 @@ export function useMedia(opts: Options) {
     retry,
     /** Só faz sentido no Cloudflare (sessões com passe); aqui não há o que recomeçar. */
     resetSession: () => {},
+    noise: noiseStatus,
+    setNoiseSuppression,
   };
+}
+
+function micTrackOf(room: Room | null): LocalAudioTrack | undefined {
+  return room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
 }
 
 function permissionMessage(e: unknown, what: string): string {

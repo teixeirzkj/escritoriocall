@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowLeft, CalendarDays, Crosshair, MapPin, Minus, Plus, Shield, UserPlus } from "lucide-react";
+import { ArrowLeft, AudioLines, AudioLinesOff, CalendarDays, Crosshair, MapPin, Minus, Plus, Shield, UserPlus } from "lucide-react";
 import Link from "next/link";
+import type { NoiseState, NoiseStatus } from "@/lib/media/noise";
 import type { MediaStatus } from "@/lib/media/useMedia";
 import type { RealtimeState } from "@/lib/realtime/useOfficeRealtime";
 import type { StatusKey } from "@/lib/status";
@@ -28,6 +29,63 @@ interface Props {
   onInvite: (() => void) | null;
   /** Minhas reuniões de hoje (ainda por acontecer). */
   agendaCount: number;
+  /** Supressor de ruído do microfone. */
+  noise: NoiseStatus;
+  onNoise: (on: boolean) => void;
+}
+
+const NOISE_INFO: Record<NoiseState, { title: string; short: string }> = {
+  strong: {
+    short: "Ligado",
+    title: "Supressor de ruído ligado: filtra teclado, ventilador e barulho de fundo do seu microfone. Clique para desligar.",
+  },
+  starting: {
+    short: "Ligando…",
+    title: "Supressor de ruído ligando (preparando o filtro). Clique para desligar.",
+  },
+  ready: {
+    short: "Ligado",
+    title: "Supressor de ruído ligado: entra em ação quando seu microfone estiver ligado. Clique para desligar.",
+  },
+  basic: {
+    short: "Básico",
+    title:
+      "Supressor de ruído em modo básico: este navegador não roda o filtro avançado, então fica só o filtro do próprio navegador. Para o filtro completo, use Chrome, Edge, Firefox ou Safari atualizados. Clique para desligar.",
+  },
+  off: {
+    short: "Desligado",
+    title: "Supressor de ruído desligado (fica só o filtro básico do navegador). Clique para ligar.",
+  },
+};
+
+function NoiseButton({ noise, onNoise }: { noise: NoiseStatus; onNoise: (on: boolean) => void }) {
+  const info = NOISE_INFO[noise.state];
+  const Icon = noise.enabled ? AudioLines : AudioLinesOff;
+  const color =
+    noise.state === "off" ? "text-[var(--muted)]" : noise.state === "basic" ? "text-[var(--amber)]" : "text-emerald-400";
+  return (
+    <button
+      type="button"
+      onClick={() => onNoise(!noise.enabled)}
+      className="relative flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c42]/90 px-2.5 text-xs text-[var(--text)] shadow-xl backdrop-blur hover:bg-white/10 sm:px-3"
+      aria-pressed={noise.enabled}
+      aria-label={`Supressor de ruído: ${info.short}`}
+      title={info.title}
+      data-noise-state={noise.state}
+    >
+      <Icon size={15} className={color} />
+      <span className="hidden lg:inline">Anti-ruído</span>
+      <span className={`hidden min-w-[4.6rem] text-left text-[10px] font-semibold uppercase tracking-wide sm:inline-block ${color}`}>
+        {info.short}
+      </span>
+      {noise.state === "starting" && (
+        <span aria-hidden className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+      )}
+      {noise.state === "basic" && (
+        <span aria-hidden className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--amber)]" />
+      )}
+    </button>
+  );
 }
 
 const RT_LABEL: Record<RealtimeState, { text: string; color: string }> = {
@@ -95,6 +153,7 @@ export function TopBar(p: Props) {
             <span className="hidden sm:inline">Convidar</span>
           </button>
         )}
+        <NoiseButton noise={p.noise} onNoise={p.onNoise} />
         <button
           type="button"
           onClick={p.onAgenda}

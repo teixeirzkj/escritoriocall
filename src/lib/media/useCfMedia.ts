@@ -7,6 +7,7 @@ import type { PresenceData, RtcInfo } from "@/lib/realtime/channels";
 import { setSoundsDeafened } from "@/lib/sounds";
 import { type BackgroundEffect, BLUR_RADIUS, imageFor, loadEffect, saveEffect } from "./backgrounds";
 import { CfSession, type LocalKind, remoteKey, type RemoteRef, RtcError } from "./cf-engine";
+import { loadNoisePref, micConstraints, MicNoiseController, type NoiseStatus, resumeNoiseAudio, saveNoisePref } from "./noise";
 import type { AttachableTrack, DevicePrefs, MediaParticipant, MediaStatus, MediaTarget, VideoTile } from "./useMedia";
 
 interface Options {
@@ -128,7 +129,10 @@ export function useCfMedia(opts: Options) {
   const desiredRef = useRef({ mic: opts.initialMic, cam: opts.initialCam });
   const deafRef = useRef(false);
   const micBeforeDeafRef = useRef(false);
+  /** Faixa enviada: a filtrada pelo supressor de ruído ou a do microfone (micRawRef). */
   const micTrackRef = useRef<MediaStreamTrack | null>(null);
+  const micRawRef = useRef<MediaStreamTrack | null>(null);
+  const [noiseStatus, setNoiseStatus] = useState<NoiseStatus>({ enabled: true, state: "ready" });
   const camTrackRef = useRef<LocalVideoTrack | null>(null);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const bgRef = useRef(background);
@@ -283,18 +287,49 @@ export function useCfMedia(opts: Options) {
       micAnalyserRef.current = null;
       const ctx = track ? audioCtx() : null;
       if (!track || !ctx) return;
-      try {
-        const src = ctx.createMediaStreamSource(new MediaStream([track]));
-        const an = ctx.createAnalyser();
-        an.fftSize = 512;
-        src.connect(an);
-        micAnalyserRef.current = { an, src };
-      } catch {
-        /* ignora */
+      // A faixa filtrada (o barulho não acende o "falando"); se o navegador recusar, a do microfone.
+      for (const t of new Set([track, micRawRef.current])) {
+        if (!t) continue;
+        try {
+          const src = ctx.createMediaStreamSource(new MediaStream([t]));
+          const an = ctx.createAnalyser();
+          an.fftSize = 512;
+          src.connect(an);
+          micAnalyserRef.current = { an, src };
+          return;
+        } catch {
+          /* tenta a próxima */
+        }
       }
     },
     [audioCtx],
   );
+
+  // ---------------------------------------------------------------------------
+  // Supressor de ruído (RNNoise) no microfone
+  // ---------------------------------------------------------------------------
+  const noiseCtlRef = useRef<MicNoiseController | null>(null);
+  useEffect(() => {
+    const ctl = new MicNoiseController({
+      // Troca a faixa enviada do microfone sem renegociar (replaceTrack).
+      send: async (track) => {
+        track.enabled = desiredRef.current.mic;
+        if (micTrackRef.current === track) return;
+        micTrackRef.current = track;
+        watchLocalMic(track);
+        // Sem sessão ou no meio de uma publicação: o laço de manutenção acerta (syncLocal).
+        await sessionRef.current?.replace("mic", track).catch(() => {});
+      },
+      onChange: (st) => setNoiseStatus((p) => (p.enabled === st.enabled && p.state === st.state ? p : st)),
+    });
+    noiseCtlRef.current = ctl;
+    // Preferência lida antes de o microfone ligar sozinho (efeito mais abaixo).
+    void ctl.setEnabled(loadNoisePref(myId));
+    return () => {
+      ctl.reset();
+      if (noiseCtlRef.current === ctl) noiseCtlRef.current = null;
+    };
+  }, [myId, watchLocalMic]);
 
   // ---------------------------------------------------------------------------
   // Sessão no Cloudflare
@@ -431,6 +466,9 @@ export function useCfMedia(opts: Options) {
       const scrTrack = screenTrackRef.current;
       if (micTrack && !s.has("mic")) await s.push("mic", micTrack);
       if (!micTrack && s.has("mic")) await s.unpush("mic");
+      // O supressor trocou a faixa enquanto ela era publicada: envia a atual.
+      const curMic = micTrackRef.current;
+      if (curMic && s.has("mic") && s.sentTrack("mic") !== curMic) await s.replace("mic", curMic);
       if (camTrack && !s.has("cam")) await s.push("cam", camTrack, { encodings: CAM_ENCODINGS });
       if (!camTrack && s.has("cam")) await s.unpush("cam");
       if (scrTrack && !s.has("screen")) {
@@ -571,7 +609,10 @@ export function useCfMedia(opts: Options) {
       }
     }, 250);
     // O navegador só libera o áudio depois de um clique.
-    const unlock = () => void audioCtxRef.current?.resume().catch(() => {});
+    const unlock = () => {
+      void audioCtxRef.current?.resume().catch(() => {});
+      resumeNoiseAudio();
+    };
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
 
@@ -585,6 +626,8 @@ export function useCfMedia(opts: Options) {
       sessionRef.current = null;
       s?.close();
       for (const key of Array.from(remote.keys())) detachRemote(key);
+      micRawRef.current?.stop();
+      micRawRef.current = null;
       micTrackRef.current?.stop();
       micTrackRef.current = null;
       camTrackRef.current?.stop();
@@ -673,24 +716,21 @@ export function useCfMedia(opts: Options) {
     [applyBackground],
   );
 
-  const audioConstraints = (deviceId?: string | null): MediaTrackConstraints => ({
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-    ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
-  });
-
   const setMicEnabled = useCallback(
     async (next: boolean) => {
       desiredRef.current.mic = next;
       setMic(next);
       if (next) {
-        const cur = micTrackRef.current;
+        const cur = micRawRef.current;
         if (!cur || cur.readyState === "ended") {
           try {
-            const st = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(prefsRef.current.audioInputId) });
-            micTrackRef.current = st.getAudioTracks()[0] ?? null;
-            watchLocalMic(micTrackRef.current);
+            const st = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefsRef.current.audioInputId) });
+            const track = st.getAudioTracks()[0] ?? null;
+            micRawRef.current = track;
+            micTrackRef.current = track;
+            watchLocalMic(track);
+            // Publica já com o filtro do navegador; o RNNoise entra em seguida (replaceTrack).
+            void noiseCtlRef.current?.setMic(track);
           } catch (e) {
             desiredRef.current.mic = false;
             setMic(false);
@@ -698,15 +738,23 @@ export function useCfMedia(opts: Options) {
             return false;
           }
         }
-        if (micTrackRef.current) micTrackRef.current.enabled = true;
-      } else if (micTrackRef.current) {
-        micTrackRef.current.enabled = false;
       }
+      // Liga/desliga as duas pontas (microfone e faixa filtrada).
+      for (const t of new Set([micRawRef.current, micTrackRef.current])) if (t) t.enabled = next;
       void reconcile();
       rebuild();
       return next;
     },
     [reconcile, rebuild, watchLocalMic],
+  );
+
+  /** Botão do menu superior: liga/desliga o supressor de ruído (sem derrubar a chamada). */
+  const setNoiseSuppression = useCallback(
+    (on: boolean) => {
+      saveNoisePref(myId, on);
+      return noiseCtlRef.current?.setEnabled(on) ?? Promise.resolve();
+    },
+    [myId],
   );
 
   const setDeaf = useCallback(
@@ -830,15 +878,14 @@ export function useCfMedia(opts: Options) {
             await el?.setSinkId?.(deviceId);
           }
         } else if (kind === "audioinput") {
-          const old = micTrackRef.current;
+          const old = micRawRef.current;
           if (!old) return;
-          const st = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(deviceId) });
+          const st = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(deviceId) });
           const track = st.getAudioTracks()[0];
           if (!track) return;
-          track.enabled = desiredRef.current.mic;
-          await sessionRef.current?.replace("mic", track);
-          micTrackRef.current = track;
-          watchLocalMic(track);
+          micRawRef.current = track;
+          // Primeiro o microfone novo (filtro do navegador); o RNNoise é remontado em seguida.
+          await noiseCtlRef.current?.setMic(track);
           old.stop();
         } else if (kind === "videoinput") {
           const t = camTrackRef.current;
@@ -851,7 +898,7 @@ export function useCfMedia(opts: Options) {
         cbRef.current.onError("Não foi possível trocar o dispositivo");
       }
     },
-    [rebuild, watchLocalMic],
+    [rebuild],
   );
 
   const startAudio = useCallback(async () => {
@@ -959,5 +1006,7 @@ export function useCfMedia(opts: Options) {
     leaveMeeting,
     retry,
     resetSession,
+    noise: noiseStatus,
+    setNoiseSuppression,
   };
 }

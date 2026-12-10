@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@livekit/track-processors": "^0.8.2",
+    "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
     "ably": "^2.30.0",

@@ -293,6 +293,11 @@ export class CfSession {
     });
   }
 
+  /** Faixa que está sendo enviada agora (ou null). */
+  sentTrack(kind: LocalKind): MediaStreamTrack | null {
+    return this.local.get(kind)?.transceiver.sender.track ?? null;
+  }
+
   /** Troca a faixa publicada sem renegociar (outro microfone/câmera, efeito de fundo). */
   async replace(kind: LocalKind, track: MediaStreamTrack | null) {
     const e = this.local.get(kind);
