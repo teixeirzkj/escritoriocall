@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { assertUser, HttpError } from "@/lib/auth";
+import { getSessionUser, HttpError } from "@/lib/auth";
 import { cfClient, iceServers, issueRtcTicket, verifyRtcTicket, type RtcClaims } from "@/lib/cf-realtime";
 import { handleRouteError } from "@/lib/http";
 import { assertOfficeMember, assertRoomAccess } from "@/lib/office-access";
@@ -9,6 +9,10 @@ import { rateLimit } from "@/lib/rate-limit";
 import { verifyRoomTicket } from "@/lib/room-ticket";
 import { onlineMembers } from "@/lib/server-presence";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { guestClientId } from "@/lib/guest/cookie";
+import { guestCanAccessRoom } from "@/lib/guest/capability";
+import { resolveApprovedGuest } from "@/lib/guest/guests";
+import { guestIdFromRequest } from "@/lib/guest/server";
 
 export const dynamic = "force-dynamic";
 
@@ -63,15 +67,105 @@ async function cfFor(officeId: string): Promise<CloudflareCreds> {
   return media.cloudflare;
 }
 
+type Input = z.infer<typeof body>;
+
+/**
+ * Mesma mídia (Cloudflare) para um CONVIDADO: identidade "guest:<id>", só salas
+ * abertas (nunca privadas/trancadas), e cada operação reconfere que ele ainda
+ * está liberado. Espelha o fluxo do membro abaixo, com o ator sendo o convidado.
+ */
+async function guestRtc(req: NextRequest, input: Input) {
+  const guestId = guestIdFromRequest(req);
+  if (!guestId) throw new HttpError(401, "Não autenticado");
+  if (!rateLimit(`rtc-guest:${guestId}`, 120, 60_000).ok) throw new HttpError(429, "Muitas solicitações de mídia. Aguarde um instante.");
+  const admin = supabaseAdmin();
+  const resolved = await resolveApprovedGuest(admin, guestId);
+  if (!resolved) throw new HttpError(403, "Sua entrada não está liberada.");
+  const actorId = guestClientId(guestId);
+  const officeId = resolved.guest.office_id;
+
+  switch (input.op) {
+    case "session": {
+      if (input.officeId !== officeId) throw new HttpError(403, "Convidado de outro escritório.");
+      let roomId: string | null = null;
+      if (input.roomId) {
+        const { data: room } = await admin
+          .from("rooms")
+          .select("id, name, office_id, is_private, capacity, locked_by")
+          .eq("id", input.roomId)
+          .maybeSingle();
+        if (!guestCanAccessRoom(room as { office_id: string; is_private: boolean } | null, officeId)) {
+          throw new HttpError(403, "Sala restrita a convidados.");
+        }
+        const r = room as { id: string; name: string; capacity: number; locked_by: string | null };
+        if (r.locked_by) throw new HttpError(423, `A sala "${r.name}" está trancada.`);
+        roomId = r.id;
+        const online = await onlineMembers(officeId);
+        const inside = Array.from(online.entries()).filter(([id, d]) => d.roomId === r.id && id !== actorId);
+        if (inside.length >= r.capacity) throw new HttpError(409, `A sala "${r.name}" está cheia (${r.capacity} pessoas).`);
+      }
+      const cfg = await cfFor(officeId);
+      const cf = cfClient(cfg);
+      const [{ sessionId }, ice] = await Promise.all([cf.newSession(), iceServers(cfg)]);
+      const tk = issueRtcTicket({ s: sessionId, o: officeId, r: roomId, u: actorId });
+      return NextResponse.json({ sessionId, tk, iceServers: ice }, { headers: { "Cache-Control": "no-store" } });
+    }
+    case "push": {
+      const me = own(input.tk, actorId);
+      const cf = cfClient(await cfFor(me.o));
+      return NextResponse.json(await cf.pushTracks(me.s, input.offer, input.tracks));
+    }
+    case "pull": {
+      const me = own(input.tk, actorId);
+      // Convidado que saiu/venceu não recebe mais nada.
+      if (!(await resolveApprovedGuest(admin, guestId))) throw new HttpError(403, "Sua entrada não está liberada.");
+      const cf = cfClient(await cfFor(me.o));
+      const rejected: { session: string | null; trackName: string }[] = [];
+      const tracks: { sessionId: string; trackName: string; simulcast?: { preferredRid: string } }[] = [];
+      for (const t of input.tracks) {
+        const p = peer(t.tk, me);
+        if (!p) rejected.push({ session: verifyRtcTicket(t.tk)?.s ?? null, trackName: t.trackName });
+        else tracks.push({ sessionId: p.s, trackName: t.trackName, simulcast: t.rid ? { preferredRid: t.rid } : undefined });
+      }
+      if (!tracks.length) return NextResponse.json({ tracks: [], rejected });
+      return NextResponse.json({ ...(await cf.pullTracks(me.s, tracks)), rejected });
+    }
+    case "renegotiate": {
+      const me = own(input.tk, actorId);
+      const cf = cfClient(await cfFor(me.o));
+      return NextResponse.json(await cf.renegotiate(me.s, input.answer));
+    }
+    case "close": {
+      const me = own(input.tk, actorId);
+      const cf = cfClient(await cfFor(me.o));
+      return NextResponse.json(await cf.closeTracks(me.s, input.mids, input.offer ?? null));
+    }
+    case "quality": {
+      const me = own(input.tk, actorId);
+      const cf = cfClient(await cfFor(me.o));
+      const tracks = input.tracks.flatMap((t) => {
+        const p = peer(t.tk, me);
+        return p ? [{ sessionId: p.s, trackName: t.trackName, mid: t.mid, preferredRid: t.rid }] : [];
+      });
+      if (!tracks.length) return NextResponse.json({ tracks: [] });
+      return NextResponse.json(await cf.updateTracks(me.s, tracks));
+    }
+  }
+}
+
 /**
  * Áudio e vídeo pelo Cloudflare Realtime. O App Secret fica só aqui: o navegador fala
  * com esta rota, que confere quem pode publicar e quem pode receber de quem.
  */
 export async function POST(req: NextRequest) {
   try {
-    const { user, supabase } = await assertUser();
-    if (!rateLimit(`rtc:${user.id}`, 120, 60_000).ok) throw new HttpError(429, "Muitas solicitações de mídia. Aguarde um instante.");
     const input = body.parse(await req.json());
+
+    // Sem sessão de membro -> convidado (mesma mídia, salas abertas).
+    const session = await getSessionUser();
+    if (!session.user) return guestRtc(req, input);
+    const { user, supabase } = session;
+    if (!rateLimit(`rtc:${user.id}`, 120, 60_000).ok) throw new HttpError(429, "Muitas solicitações de mídia. Aguarde um instante.");
 
     switch (input.op) {
       case "session": {

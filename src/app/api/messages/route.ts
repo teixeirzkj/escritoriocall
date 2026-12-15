@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { assertUser, HttpError } from "@/lib/auth";
+import { getSessionUser, HttpError } from "@/lib/auth";
 import { handleRouteError } from "@/lib/http";
 import { assertOfficeMember, assertRoomAccess } from "@/lib/office-access";
 import { rateLimit } from "@/lib/rate-limit";
 import { publishServer } from "@/lib/realtime/ably-server";
 import { ch } from "@/lib/realtime/channels";
+import { guestClientId } from "@/lib/guest/cookie";
+import { guestCanAccessRoom } from "@/lib/guest/capability";
+import { resolveApprovedGuest } from "@/lib/guest/guests";
+import { guestIdFromRequest } from "@/lib/guest/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { ChatMessage } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +27,14 @@ const scopeSchema = z.discriminatedUnion("scope", [
 /** Histórico (últimas 50 mensagens do escopo, mais antigas primeiro). */
 export async function GET(req: NextRequest) {
   try {
-    const { user, supabase } = await assertUser();
+    const session = await getSessionUser();
+    // Convidado não vê histórico anterior à entrada dele: começa com o chat limpo
+    // e recebe as mensagens novas em tempo real pelo Ably.
+    if (!session.user) {
+      if (!guestIdFromRequest(req)) throw new HttpError(401, "Não autenticado");
+      return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
+    const { user, supabase } = session;
     const sp = req.nextUrl.searchParams;
     const input = scopeSchema.parse({
       scope: sp.get("scope"),
@@ -58,14 +71,50 @@ const postSchema = z.intersection(
   z.object({ body: z.string().trim().min(1).max(2000) }),
 );
 
+/** Mensagem de convidado: NÃO grava nada (sem conteúdo no banco), só publica em
+ * tempo real no chat geral ou de uma sala aberta. Nunca DM. */
+async function guestMessage(req: NextRequest, input: z.infer<typeof postSchema>) {
+  const guestId = guestIdFromRequest(req);
+  if (!guestId) throw new HttpError(401, "Não autenticado");
+  if (!rateLimit(`msg-guest:${guestId}`, 12, 10_000).ok) throw new HttpError(429, "Calma! Aguarde um instante para enviar de novo.");
+  if (input.scope === "dm") throw new HttpError(403, "Convidados não enviam mensagens diretas.");
+  const admin = supabaseAdmin();
+  const resolved = await resolveApprovedGuest(admin, guestId);
+  if (!resolved) throw new HttpError(403, "Sua entrada não está liberada.");
+  if (resolved.guest.office_id !== input.officeId) throw new HttpError(403, "Convidado de outro escritório.");
+
+  if (input.scope === "room") {
+    const { data: room } = await admin.from("rooms").select("office_id, is_private").eq("id", input.roomId).maybeSingle();
+    if (!guestCanAccessRoom(room as { office_id: string; is_private: boolean } | null, input.officeId)) {
+      throw new HttpError(403, "Sala restrita a convidados.");
+    }
+  }
+
+  const msg: ChatMessage = {
+    id: randomUUID(),
+    office_id: input.officeId,
+    room_id: input.scope === "room" ? input.roomId : null,
+    recipient_id: null,
+    sender_id: guestClientId(guestId),
+    body: input.body,
+    created_at: new Date().toISOString(),
+    sender: { display_name: `${resolved.guest.name} (convidado)`, avatar_config: null },
+  };
+  if (input.scope === "office") await publishServer(input.officeId, ch.chat(input.officeId), "message", msg);
+  else await publishServer(input.officeId, ch.room(input.officeId, input.roomId), "message", msg);
+  return NextResponse.json({ message: msg }, { status: 201 });
+}
+
 /** Envia mensagem: valida, grava (RLS) e publica em tempo real via Ably. */
 export async function POST(req: NextRequest) {
   try {
-    const { user, supabase } = await assertUser();
+    const input = postSchema.parse(await req.json());
+
+    const session = await getSessionUser();
+    if (!session.user) return guestMessage(req, input);
+    const { user, supabase } = session;
     const rl = rateLimit(`msg:${user.id}`, 12, 10_000);
     if (!rl.ok) throw new HttpError(429, `Calma! Aguarde ${rl.retryAfter}s para enviar de novo.`);
-
-    const input = postSchema.parse(await req.json());
     await assertOfficeMember(supabase, input.officeId, user.id);
 
     const row: Record<string, unknown> = {
