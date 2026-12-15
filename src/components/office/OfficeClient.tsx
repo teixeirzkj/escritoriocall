@@ -409,27 +409,14 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     onError: (m) => toast(m, "error"),
   });
   const { setProximity, joinMeeting: mediaJoin, leaveMeeting: mediaLeave, applyVolumes, switchDevice, resetSession } = media;
-  // Aba aberta há muito tempo: se o serviço de áudio/vídeo mudou, recarrega (quem ficou na
-  // versão antiga não se ouve com os outros). Nova versão do site: avisa uma vez.
-  const meetingRef = useRef<string | null>(null);
-  useEffect(() => {
-    meetingRef.current = meetingId;
-  }, [meetingId]);
+  // Nova versão do site publicada: avisa uma vez (abas abertas há muito tempo).
   useEffect(() => {
     let firstBuild: string | null = null;
     let warned = false;
     const check = async () => {
       try {
         const r = await fetch("/api/version", { cache: "no-store" });
-        const v = (await r.json()) as { build?: string; provider?: string };
-        if (v.provider && v.provider !== office.mediaProvider) {
-          if (!meetingRef.current) window.location.reload();
-          else if (!warned) {
-            warned = true;
-            toast("O áudio e vídeo foram atualizados. Ao sair da reunião a página recarrega sozinha.", "info");
-          }
-          return;
-        }
+        const v = (await r.json()) as { build?: string };
         if (!firstBuild) firstBuild = v.build ?? null;
         else if (v.build && v.build !== firstBuild && !warned) {
           warned = true;
@@ -442,7 +429,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     void check();
     const t = window.setInterval(check, 3 * 60_000);
     return () => window.clearInterval(t);
-  }, [office.mediaProvider, toast]);
+  }, [toast]);
 
   // Um administrador tirou alguém da sala: quem está nela recomeça a sessão (passes novos).
   useEffect(() => {

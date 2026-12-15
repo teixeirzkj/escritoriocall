@@ -19,12 +19,15 @@ import {
 import { ActionButton, ActionForm } from "@/components/admin/ActionForm";
 import { LayoutPreview } from "@/components/admin/LayoutPreview";
 import { LogoField } from "@/components/admin/LogoField";
+import { OfficeCredentials } from "@/components/admin/OfficeCredentials";
 import { Labeled, OfficeFields } from "@/components/admin/OfficeFields";
+import { OfficeUsage } from "@/components/admin/OfficeUsage";
 import { ThemePicker } from "@/components/admin/ThemePicker";
 import { isOfficeManager, requireUser } from "@/lib/auth";
-import { integrationStatus } from "@/lib/env";
 import { buildMap, CLASSIC_MEETING_ZONES, DEFAULT_LAYOUT, MAX_DESKS, MAX_ROOM_SEATS, MAX_ROOMS, MIN_DESKS } from "@/lib/game/map";
+import { officeActivation, officeCredentialsStatus } from "@/lib/office-credentials";
 import { layoutSpecFor, parseLayout } from "@/lib/office-layout";
+import { officeUsage } from "@/lib/plan";
 import { presenceMembers } from "@/lib/realtime/ably-server";
 import { ch, type PresenceData } from "@/lib/realtime/channels";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -45,6 +48,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { data: officeRow } = await supabase.from("offices").select("*").eq("id", id).maybeSingle();
   if (!officeRow) notFound();
   const office = officeRow as Office;
+
+  // Ativação (chaves da sede), uso desta sede e, só para o admin, o status das chaves.
+  const [activation, usage, credStatus] = await Promise.all([
+    officeActivation(id),
+    officeUsage(id),
+    isAdmin ? officeCredentialsStatus(id) : Promise.resolve(null),
+  ]);
 
   const [{ data: roomRows }, { data: memberRows }, { data: roomMemberRows }] = await Promise.all([
     supabase.from("rooms").select("*").eq("office_id", id).order("zone_key"),
@@ -81,11 +91,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const freeClassic = CLASSIC_MEETING_ZONES.filter((z) => !usedZones.has(z.key));
   const canAddRoom = layout ? rooms.length < MAX_ROOMS : freeClassic.length > 0;
 
-  // Presença em tempo real (Ably REST)
+  // Presença em tempo real (Ably REST com a chave DA SEDE)
   let online: { id: string; data: PresenceData }[] | null = null;
-  if (integrationStatus().ably) {
+  if (activation.ably) {
     try {
-      const items = await presenceMembers(ch.office(id));
+      const items = await presenceMembers(id, ch.office(id));
       const uniq = new Map<string, PresenceData>();
       for (const m of items) if (m.clientId) uniq.set(m.clientId, m.data as PresenceData);
       online = Array.from(uniq, ([uid, data]) => ({ id: uid, data }));
@@ -117,6 +127,24 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           Entrar na sede <ExternalLink size={14} />
         </Link>
       </div>
+
+      {!activation.activated && (
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-4 py-3 text-sm text-[var(--amber)]">
+          <Lock size={16} className="mt-0.5 shrink-0" />
+          <span>
+            Esta sede ainda não está ativada: falta{!activation.ably ? " a chave do Ably" : ""}
+            {!activation.ably && !activation.provider ? " e" : ""}
+            {!activation.provider ? " o serviço de áudio/vídeo" : ""}. Enquanto isso, quem entrar vê a mensagem “ainda não foi
+            ativado”. {isAdmin ? "Cadastre as chaves abaixo." : "Fale com o administrador da plataforma."}
+          </span>
+        </div>
+      )}
+
+      {/* Chaves de acesso (ativação) — só a plataforma */}
+      {isAdmin && credStatus && <OfficeCredentials officeId={id} status={credStatus} activation={activation} />}
+
+      {/* Uso desta sede (admin e gestor) */}
+      <OfficeUsage meters={usage.meters} media={usage.media} provider={usage.provider} />
 
       {/* Equipe */}
       <section className="card p-5">

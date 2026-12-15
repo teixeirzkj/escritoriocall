@@ -1,9 +1,12 @@
+import { Building2, Settings } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { Logo } from "@/components/Logo";
 import { OfficeClient } from "@/components/office/OfficeClient";
 import { isOfficeManager, requireUser } from "@/lib/auth";
 import { parseAvatar } from "@/lib/avatar";
-import { mediaProvider } from "@/lib/env";
+import { NOT_ACTIVATED_MESSAGE, officeActivation } from "@/lib/office-credentials";
 import { layoutSpecFor } from "@/lib/office-layout";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { Office, Room, RoomInfo, UserSettings } from "@/lib/types";
@@ -38,11 +41,19 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   if (!member) redirect("/escritorio?erro=sem-acesso");
   if (member.banned) redirect("/escritorio?erro=banido");
 
-  const [{ data: rooms }, { data: invites }, { data: settingsRow }, manager] = await Promise.all([
+  const manager = await isOfficeManager(supabase, office.id);
+
+  // Sede sem as chaves necessárias NÃO funciona: nenhuma chamada usa chaves
+  // globais — a pessoa vê uma mensagem clara e o gestor/admin, o atalho de ativação.
+  const activation = await officeActivation(office.id);
+  if (!activation.activated) {
+    return <NotActivated office={office} isAdmin={profile.role === "admin"} />;
+  }
+
+  const [{ data: rooms }, { data: invites }, { data: settingsRow }] = await Promise.all([
     supabase.from("rooms").select("*").eq("office_id", office.id).order("name"),
     supabase.from("room_members").select("room_id").eq("user_id", user.id),
     supabase.from("user_settings").select("*").eq("user_id", user.id).maybeSingle(),
-    isOfficeManager(supabase, office.id),
   ]);
   const invited = new Set((invites ?? []).map((i) => i.room_id as string));
   const roomInfos: RoomInfo[] = ((rooms ?? []) as Room[]).map((r) => ({
@@ -57,7 +68,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
     logoUrl: r.logo_url || null,
   }));
   const layout = layoutSpecFor(office.layout, (rooms ?? []) as Room[]);
-  const provider = mediaProvider(office.slug);
+  const provider = activation.provider ?? "cloudflare";
 
   // Mesas fixas (nome de quem é dono de cada mesa). Lido com a chave do servidor:
   // a pessoa já foi validada como membro acima.
@@ -120,5 +131,34 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
       }}
       settings={settings}
     />
+  );
+}
+
+/** Tela mostrada quando a sede ainda não teve as chaves cadastradas pelo admin. */
+function NotActivated({ office, isAdmin }: { office: Office; isAdmin: boolean }) {
+  return (
+    <div className="relative grid min-h-dvh place-items-center px-4 py-10">
+      <div className="pixel-grid pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
+      <div className="relative w-full max-w-md">
+        <div className="mb-8 flex justify-center">
+          <Logo />
+        </div>
+        <div className="card p-6 text-center shadow-2xl shadow-black/40 sm:p-8">
+          <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--amber)]/15 text-[var(--amber)]">
+            <Building2 size={26} />
+          </span>
+          <h1 className="mt-4 font-pixel text-2xl text-white">{office.name}</h1>
+          <p className="mt-3 text-sm text-[var(--muted)]">{NOT_ACTIVATED_MESSAGE}</p>
+          {isAdmin && (
+            <Link href={`/admin/escritorios/${office.id}`} className="btn-primary mt-6 inline-flex h-11 w-full items-center justify-center gap-2">
+              <Settings size={16} /> Ativar esta sede
+            </Link>
+          )}
+          <Link href="/escritorio" className="btn-ghost mt-3 h-11 w-full">
+            Voltar
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }

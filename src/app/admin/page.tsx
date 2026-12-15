@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { integrationStatus } from "@/lib/env";
+import { officeActivation } from "@/lib/office-credentials";
 import { presenceMembers } from "@/lib/realtime/ably-server";
 import { ch } from "@/lib/realtime/channels";
 import type { Office } from "@/lib/types";
@@ -26,15 +27,17 @@ export default async function Page() {
   ]);
 
   const officeList = (offices.data ?? []) as Office[];
+  // Presença é por sede agora: cada sede usa a chave do Ably dela.
   const online = await Promise.all(
     officeList.map(async (o) => {
-      if (!status.ably) return { office: o, count: null as number | null, names: [] as string[] };
+      const act = await officeActivation(o.id).catch(() => null);
+      if (!act?.ably) return { office: o, count: null as number | null, names: [] as string[], activated: Boolean(act?.activated) };
       try {
-        const members = await presenceMembers(ch.office(o.id));
+        const members = await presenceMembers(o.id, ch.office(o.id));
         const uniq = new Map(members.map((m) => [m.clientId, (m.data as { name?: string })?.name ?? "Pessoa"]));
-        return { office: o, count: uniq.size, names: Array.from(uniq.values()) };
+        return { office: o, count: uniq.size, names: Array.from(uniq.values()), activated: act.activated };
       } catch {
-        return { office: o, count: null, names: [] };
+        return { office: o, count: null, names: [], activated: act.activated };
       }
     }),
   );
@@ -64,16 +67,15 @@ export default async function Page() {
 
       <section className="card p-5">
         <h2 className="mb-4 font-semibold text-white">Online agora</h2>
-        {!status.ably && <p className="text-sm text-[var(--muted)]">Configure ABLY_API_KEY para ver a presença em tempo real.</p>}
         <ul className="divide-y divide-white/5">
-          {online.map(({ office, count, names }) => (
+          {online.map(({ office, count, names, activated }) => (
             <li key={office.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
               <div>
                 <Link href={`/admin/escritorios/${office.id}`} className="font-medium text-white hover:underline">{office.name}</Link>
                 {names.length > 0 && <p className="text-xs text-[var(--muted)]">{names.slice(0, 8).join(", ")}{names.length > 8 ? "…" : ""}</p>}
               </div>
-              <span className="rounded-full bg-white/5 px-2.5 py-1 text-xs text-[var(--text)]">
-                {count === null ? "—" : `${count} online`}
+              <span className={`rounded-full px-2.5 py-1 text-xs ${activated ? "bg-white/5 text-[var(--text)]" : "bg-[var(--amber)]/15 text-[var(--amber)]"}`}>
+                {!activated ? "não ativada" : count === null ? "—" : `${count} online`}
               </span>
             </li>
           ))}
@@ -81,20 +83,22 @@ export default async function Page() {
       </section>
 
       <section className="card p-5">
-        <h2 className="mb-4 font-semibold text-white">Integrações</h2>
+        <h2 className="mb-1 font-semibold text-white">Integrações do servidor</h2>
+        <p className="mb-4 text-xs text-[var(--muted)]">
+          As chaves de Ably, Cloudflare Realtime e LiveKit agora são <strong className="text-white">por sede</strong> (cadastradas em
+          cada cliente, em Clientes e sedes). Aqui ficam só os segredos globais do servidor.
+        </p>
         <ul className="grid gap-2 sm:grid-cols-2">
           {[
             ["Supabase (autenticação e banco)", status.supabase],
             ["Supabase — chave secreta (gestão de usuários)", status.supabaseSecret],
-            ["Ably (presença, movimento e chat)", status.ably],
-            ["Cloudflare Realtime (áudio, vídeo e tela)", status.cloudflare],
-            ["Cloudflare TURN (redes restritas, opcional)", status.cloudflareTurn],
-            ["LiveKit (reserva, se o Cloudflare não estiver configurado)", status.livekit],
+            ["OFFICE_KEYS_ENCRYPTION_KEY (cifra as chaves das sedes)", status.officeKeys],
+            ["Fallback para chaves globais (só teste local)", status.globalFallback],
           ].map(([label, ok]) => (
             <li key={label as string} className="flex items-center gap-2 rounded-xl bg-white/[0.03] px-3 py-2.5 text-sm">
               {ok ? <CheckCircle2 size={16} className="text-emerald-400" /> : <CircleAlert size={16} className="text-[var(--amber)]" />}
               <span className="text-[var(--text)]">{label}</span>
-              <span className={`ml-auto text-xs ${ok ? "text-emerald-300" : "text-[var(--amber)]"}`}>{ok ? "configurado" : "pendente"}</span>
+              <span className={`ml-auto text-xs ${ok ? "text-emerald-300" : "text-[var(--amber)]"}`}>{ok ? "ligado" : "—"}</span>
             </li>
           ))}
         </ul>
