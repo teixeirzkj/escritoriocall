@@ -48,6 +48,8 @@ export interface PresenceData {
   item?: string | null;
   /** Mesa de jogo em que está (ex.: "pingPong-0"). */
   game?: string | null;
+  /** É um convidado (visitante temporário): mostra o selo "Convidado". */
+  guest?: boolean;
   /** Identificador da aba para resolver conexões duplicadas. */
   tab: string;
   /** Áudio/vídeo pelo Cloudflare: de onde receber as faixas desta pessoa. */
@@ -71,7 +73,19 @@ export type ControlMsg =
   | { type: "office-updated" }
   | { type: "bookings-updated" }
   /** Recomeçar as sessões de mídia (Cloudflare) de quem está nessas salas (null = proximidade). */
-  | { type: "media-reset"; roomIds: (string | null)[] };
+  | { type: "media-reset"; roomIds: (string | null)[] }
+  /** Um convidado pediu para entrar: quem gerou o link e quem está na sala indicada decide. */
+  | {
+      type: "guest-request";
+      guestId: string;
+      name: string;
+      roomId: string | null;
+      roomName: string | null;
+      createdBy: string | null;
+      requestedAt: number;
+    }
+  /** Alguém já respondeu a um pedido de convidado (fecha o aviso para os demais). */
+  | { type: "guest-resolved"; guestId: string };
 
 /**
  * Mensagens dos jogos de mesa (pingue-pongue / totó), no canal do escritório.
