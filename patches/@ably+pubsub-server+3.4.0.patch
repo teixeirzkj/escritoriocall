@@ -1,0 +1,21 @@
+diff --git a/node_modules/@ably/pubsub-server/package.json b/node_modules/@ably/pubsub-server/package.json
+index cc88010..d85f7a5 100644
+--- a/node_modules/@ably/pubsub-server/package.json
++++ b/node_modules/@ably/pubsub-server/package.json
+@@ -11,6 +11,16 @@
+   "types": "./index.d.ts",
+   "exports": {
+     ".": {
++      "workerd": {
++        "require": {
++          "types": "./index.d.ts",
++          "default": "./dist/index.js"
++        },
++        "import": {
++          "types": "./index.d.mts",
++          "default": "./dist/index.mjs"
++        }
++      },
+       "node": {
+         "require": {
+           "types": "./index.d.ts",

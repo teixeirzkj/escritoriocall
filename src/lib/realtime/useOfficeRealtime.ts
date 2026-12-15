@@ -1,6 +1,12 @@
 "use client";
 
-import * as Ably from "ably";
+import {
+  createClient,
+  type PresenceMessage,
+  type PubSubClient,
+  type RealtimeChannel,
+  type TokenRequest,
+} from "@ably/pubsub-device";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseAvatar } from "@/lib/avatar";
 import { statusInfo } from "@/lib/status";
@@ -93,9 +99,9 @@ export function useOfficeRealtime(opts: Options) {
   const [state, setState] = useState<RealtimeState>("connecting");
   const [roster, setRoster] = useState<RosterEntry[]>([]);
 
-  const clientRef = useRef<Ably.Realtime | null>(null);
-  const channelRef = useRef<Ably.RealtimeChannel | null>(null);
-  const roomChannelRef = useRef<Ably.RealtimeChannel | null>(null);
+  const clientRef = useRef<PubSubClient | null>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const roomChannelRef = useRef<RealtimeChannel | null>(null);
   const roomIdRef = useRef<string | null>(null);
   const presenceRef = useRef<PresenceData>(opts.initialPresence);
   /** Já entrou na presença (antes disso, o enter leva o estado atual). */
@@ -115,7 +121,7 @@ export function useOfficeRealtime(opts: Options) {
   }, []);
 
   const applyMember = useCallback(
-    (m: Ably.PresenceMessage, positionFromPresence: boolean) => {
+    (m: PresenceMessage, positionFromPresence: boolean) => {
       if (!m.clientId || m.clientId === myId) return;
       const data = m.data as PresenceData;
       if (!data || typeof data !== "object") return;
@@ -148,7 +154,7 @@ export function useOfficeRealtime(opts: Options) {
     presenceRef.current = { ...presenceRef.current, tab };
     const rosterMap = rosterRef.current;
 
-    const client = new Ably.Realtime({
+    const client = createClient({
       authCallback: async (_params, cb) => {
         try {
           const qs = new URLSearchParams({ officeId });
@@ -172,7 +178,7 @@ export function useOfficeRealtime(opts: Options) {
             cb(`Falha ao obter token (${res.status})`, null);
             return;
           }
-          cb(null, (await res.json()) as Ably.TokenRequest);
+          cb(null, (await res.json()) as TokenRequest);
         } catch (e) {
           cb(e instanceof Error ? e.message : String(e), null);
         }
