@@ -1,7 +1,9 @@
-import { Building2, Settings } from "lucide-react";
+import { Building2, Lock, Settings } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { maybeRunAccessCheck } from "@/lib/academy/check";
+import { communityUrl } from "@/lib/academy/config";
 import { Logo } from "@/components/Logo";
 import { OfficeClient } from "@/components/office/OfficeClient";
 import { isOfficeManager, requireUser } from "@/lib/auth";
@@ -40,6 +42,17 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   }
   if (!member) redirect("/escritorio?erro=sem-acesso");
   if (member.banned) redirect("/escritorio?erro=banido");
+
+  // Acesso da sede suspenso pela Comunidade (webhook access.revoked): o admin da
+  // plataforma continua entrando; os demais veem a mensagem e voltam à Comunidade.
+  if (office.academy_suspended && profile.role !== "admin") {
+    return <AcademySuspended office={office} />;
+  }
+
+  // Conferência de acesso (item 2): só quem entrou pela Comunidade (academy_sub),
+  // no máximo a cada 24 h. active=false encerra a sessão; falha de rede mantém.
+  const check = await maybeRunAccessCheck(supabaseAdmin(), profile, user.email);
+  if (check.action === "block") redirect("/academy/sair");
 
   const manager = await isOfficeManager(supabase, office.id);
 
@@ -157,6 +170,30 @@ function NotActivated({ office, isAdmin }: { office: Office; isAdmin: boolean })
           <Link href="/escritorio" className="btn-ghost mt-3 h-11 w-full">
             Voltar
           </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Sede com acesso suspenso pela Comunidade (webhook access.revoked). */
+function AcademySuspended({ office }: { office: Office }) {
+  return (
+    <div className="relative grid min-h-dvh place-items-center px-4 py-10">
+      <div className="pixel-grid pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
+      <div className="relative w-full max-w-md">
+        <div className="mb-8 flex justify-center">
+          <Logo />
+        </div>
+        <div className="card p-6 text-center shadow-2xl shadow-black/40 sm:p-8">
+          <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[var(--amber)]/15 text-[var(--amber)]">
+            <Lock size={26} />
+          </span>
+          <h1 className="mt-4 font-pixel text-2xl text-white">{office.name}</h1>
+          <p className="mt-3 text-sm text-[var(--muted)]">O acesso deste escritório não está ativo. Fale com o suporte pela Comunidade.</p>
+          <a href={communityUrl()} className="btn-primary mt-6 inline-flex h-11 w-full items-center justify-center">
+            Voltar para a Comunidade
+          </a>
         </div>
       </div>
     </div>
