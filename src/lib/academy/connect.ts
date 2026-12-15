@@ -32,6 +32,32 @@ export interface CompanyOffice {
  * (nome = nome da empresa, slug gerado, limite padrão), já com as salas padrão.
  * Nasce SEM chaves → "ainda não foi ativado" até o Gestor Max cadastrar.
  */
+const normName = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+async function adoptOfficeByName(sb: SupabaseClient, company: { id: string; name: string }): Promise<CompanyOffice | null> {
+  try {
+    const { data } = await sb.from("offices").select("id, slug, name, academy_company_id, academy_suspended");
+    const target = normName(company.name);
+    const matches = ((data ?? []) as { id: string; slug: string; name: string; academy_company_id: string | null; academy_suspended: boolean | null }[])
+      .filter((o) => !o.academy_company_id && normName(o.name ?? "") === target);
+    if (matches.length !== 1) return null;
+    const o = matches[0];
+    // Só vincula se continuar sem vínculo (corrida entre dois acessos).
+    const { data: linked } = await sb
+      .from("offices")
+      .update({ academy_company_id: company.id })
+      .eq("id", o.id)
+      .is("academy_company_id", null)
+      .select("id, slug, academy_suspended")
+      .maybeSingle();
+    if (!linked) return null;
+    return { id: linked.id as string, slug: linked.slug as string, suspended: Boolean(linked.academy_suspended) };
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureOfficeForCompany(
   sb: SupabaseClient,
   company: { id: string; name: string },
@@ -46,6 +72,11 @@ export async function ensureOfficeForCompany(
   if (existing) {
     return { id: existing.id as string, slug: existing.slug as string, suspended: Boolean(existing.academy_suspended) };
   }
+
+  // Sede criada antes direto no Escritório com o MESMO nome da empresa (sem vínculo):
+  // vincula essa sede em vez de criar outra. Só quando há exatamente uma candidata.
+  const adopted = await adoptOfficeByName(sb, company);
+  if (adopted) return adopted;
 
   let office: { id: string; slug: string } | null = null;
   for (let i = 0; i < 5 && !office; i++) {
