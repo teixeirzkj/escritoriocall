@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     const roomId = input.roomId && online.get(user.id)?.roomId === input.roomId ? input.roomId : null;
     const me = await getProfile(supabase, user.id);
     const msg: RingMsg = { fromId: user.id, fromName: me?.display_name ?? "Alguém", where: input.where, roomId };
-    await publishServer(ch.dm(input.officeId, input.toUserId), "ring", msg);
+    await publishServer(input.officeId, ch.dm(input.officeId, input.toUserId), "ring", msg);
     return NextResponse.json({ ok: true, status: target.status ?? "disponivel" });
   } catch (e) {
     return handleRouteError(e);

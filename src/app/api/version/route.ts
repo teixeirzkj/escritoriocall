@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { mediaProvider } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -14,13 +13,10 @@ function cloudflareVersion(): string | undefined {
   }
 }
 
-/** Versão publicada e serviço de áudio/vídeo atual (abas antigas se atualizam sozinhas). */
+/** Versão publicada (abas antigas avisam que saiu versão nova). */
 export function GET() {
   return NextResponse.json(
-    {
-      build: cloudflareVersion() ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "dev",
-      provider: mediaProvider(),
-    },
+    { build: cloudflareVersion() ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "dev" },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

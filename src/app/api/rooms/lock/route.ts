@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       .update({ locked_by: input.locked ? user.id : null })
       .eq("id", input.roomId);
     if (error) throw error;
-    await publishServer(ch.control(input.officeId), "control", { type: "rooms-updated" });
+    await publishServer(input.officeId, ch.control(input.officeId), "control", { type: "rooms-updated" });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleRouteError(e);

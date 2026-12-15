@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
       if (error.code === "23505") throw new HttpError(409, "Essa mesa já é de outra pessoa.");
       throw error;
     }
-    await publishServer(ch.control(input.officeId), "control", { type: "office-updated" });
+    await publishServer(input.officeId, ch.control(input.officeId), "control", { type: "office-updated" });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleRouteError(e);

@@ -6,7 +6,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { assertAdmin, assertOfficeManager, assertUser, getProfile, HttpError } from "@/lib/auth";
-import { mediaProvider, MissingEnvError, serverLiveKit } from "@/lib/env";
+import { encryptSecret, last4 } from "@/lib/crypto/office-keys";
+import { MissingEnvError } from "@/lib/env";
+import { currentSecrets, officeMedia } from "@/lib/office-credentials";
+import { verifyAbly, verifyCloudflare, verifyLiveKit } from "@/lib/office-credentials-verify";
 import {
   CLASSIC_MEETING_ZONES,
   DEFAULT_LAYOUT,
@@ -20,6 +23,7 @@ import { newInviteCode, officeSlug } from "@/lib/invite";
 import { deskCountFor, layoutOptionsSchema, parseLayout } from "@/lib/office-layout";
 import { clearUsageCache, planLimitsSchema } from "@/lib/plan";
 import { rateLimit } from "@/lib/rate-limit";
+import { seatLimitReached } from "@/lib/seats";
 import { publishServer } from "@/lib/realtime/ably-server";
 import { ch, lk, type ControlMsg } from "@/lib/realtime/channels";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -45,28 +49,29 @@ function fail(e: unknown): ActionResult {
   return { ok: false, message: "Não foi possível concluir a operação." };
 }
 
-/** Avisa os clientes conectados (se o Ably estiver configurado). */
+/** Avisa os clientes conectados (se a sede tiver chave do Ably). */
 async function notify(officeId: string, msg: ControlMsg) {
   try {
-    await publishServer(ch.control(officeId), "control", msg);
+    await publishServer(officeId, ch.control(officeId), "control", msg);
   } catch {
-    /* Ably ausente: as mudanças valem no próximo carregamento */
+    /* Ably ausente/sede não ativada: as mudanças valem no próximo carregamento */
   }
 }
 
-/** Derruba a mídia de um usuário em todas as salas do escritório. */
+/** Derruba a mídia de um usuário em todas as salas do escritório (com as chaves DA SEDE). */
 async function dropMedia(officeId: string, userId: string, roomIds: string[], onlyRooms = false) {
-  if (mediaProvider() === "cloudflare") {
+  let media;
+  try {
+    media = await officeMedia(officeId);
+  } catch {
+    return; // sede sem chaves: nada a derrubar
+  }
+  if (media.provider === "cloudflare") {
     // Cloudflare: quem está nesses espaços recomeça a sessão; a pessoa removida não ganha passe novo.
     await notify(officeId, { type: "media-reset", roomIds: onlyRooms ? roomIds : [null, ...roomIds] });
     return;
   }
-  let cfg;
-  try {
-    cfg = serverLiveKit();
-  } catch {
-    return;
-  }
+  const cfg = media.livekit!;
   const svc = new RoomServiceClient(cfg.httpUrl, cfg.apiKey, cfg.apiSecret);
   const names = [lk.proximity(officeId), ...roomIds.map((r) => lk.room(officeId, r))];
   await Promise.all(names.map((n) => svc.removeParticipant(n, userId).catch(() => {})));
@@ -346,7 +351,7 @@ export async function kickOnline(_prev: ActionResult, fd: FormData): Promise<Act
     const { supabase, user } = await assertOfficeManager(officeId);
     if (userId === user.id) throw new HttpError(400, "Você não pode desconectar a si mesmo.");
     const { data: rooms } = await supabase.from("rooms").select("id").eq("office_id", officeId);
-    await publishServer(ch.control(officeId), "control", { type: "kick", userId } satisfies ControlMsg);
+    await publishServer(officeId, ch.control(officeId), "control", { type: "kick", userId } satisfies ControlMsg);
     await dropMedia(officeId, userId, (rooms ?? []).map((r) => r.id as string));
     revalidatePath(`/admin/escritorios/${officeId}`);
     return { ok: true, message: "Sessão encerrada." };
@@ -537,8 +542,8 @@ export async function addOfficeUser(_prev: ActionResult, fd: FormData): Promise<
     }
     const admin = supabaseAdmin();
     const { data: office } = await admin.from("offices").select("name, max_members").eq("id", officeId).single();
-    if (office?.max_members && (await seatsUsed(officeId)) >= office.max_members) {
-      throw new HttpError(400, `A sede já está com ${office.max_members} usuários (o limite do plano). Remova alguém ou fale com a gente para aumentar.`);
+    if (seatLimitReached(await seatsUsed(officeId), office?.max_members ?? null)) {
+      throw new HttpError(400, `A sede já está com ${office?.max_members} usuários (o limite do plano). Remova alguém ou fale com a gente para aumentar.`);
     }
     const acc = await ensureAccount(email, name);
     const { data: existing } = await admin
@@ -752,6 +757,134 @@ export async function savePlanLimits(_prev: ActionResult, fd: FormData): Promise
     clearUsageCache();
     revalidatePath("/admin/uso");
     return { ok: true, message: "Limites salvos." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chaves das sedes (ativação) — SÓ o admin da plataforma cadastra/troca.
+// Segredos cifrados (AES-256-GCM), testados no provedor, nunca devolvidos.
+// ---------------------------------------------------------------------------
+
+const now = () => new Date().toISOString();
+
+/** Grava (insere ou atualiza) as colunas enviadas da linha de chaves da sede. */
+async function upsertCreds(officeId: string, row: Record<string, unknown>, updatedBy: string) {
+  const { error } = await supabaseAdmin()
+    .from("office_credentials")
+    .upsert({ office_id: officeId, ...row, updated_by: updatedBy, updated_at: now() }, { onConflict: "office_id" });
+  if (error) throw error;
+}
+
+function verifiedMsg(what: string, res: { ok: boolean; error?: string }): ActionResult {
+  return {
+    ok: true,
+    message: res.ok
+      ? `${what} salva e testada: funcionou.`
+      : `${what} salva, mas o teste no provedor falhou${res.error ? `: ${res.error}` : ""}. Confira a chave.`,
+  };
+}
+
+/** Escolhe o serviço de áudio/vídeo da sede (Cloudflare ou LiveKit). */
+export async function setOfficeMediaProvider(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    const provider = z.enum(["cloudflare", "livekit"]).parse(fd.get("provider"));
+    const { user } = await assertAdmin();
+    await upsertCreds(officeId, { media_provider: provider }, user.id);
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return { ok: true, message: `Serviço de áudio/vídeo: ${provider === "cloudflare" ? "Cloudflare Realtime" : "LiveKit"}.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Cadastra/troca a chave do Ably da sede (chat, presença e movimento). */
+export async function saveOfficeAbly(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    const { user } = await assertAdmin();
+    const input = String(fd.get("ably_key") ?? "").trim();
+    const cur = await currentSecrets(officeId);
+    const apiKey = input || cur.ablyKey;
+    if (!apiKey) throw new HttpError(400, "Informe a API key do Ably (formato app.key:secret).");
+    const res = await verifyAbly(apiKey);
+    await upsertCreds(
+      officeId,
+      { ably_key_cipher: encryptSecret(apiKey), ably_key_last4: last4(apiKey), ably_verified_at: res.ok ? now() : null },
+      user.id,
+    );
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return verifiedMsg("Chave do Ably", res);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Cadastra/troca as chaves do Cloudflare Realtime da sede. */
+export async function saveOfficeCloudflare(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    const { user } = await assertAdmin();
+    const appId = String(fd.get("cf_app_id") ?? "").trim();
+    const secretIn = String(fd.get("cf_app_secret") ?? "").trim();
+    const turnKeyId = String(fd.get("cf_turn_key_id") ?? "").trim();
+    const turnTokenIn = String(fd.get("cf_turn_token") ?? "").trim();
+    const cur = await currentSecrets(officeId);
+    const appSecret = secretIn || cur.cfAppSecret;
+    if (!appId || !appSecret) throw new HttpError(400, "Informe o App ID e o App Secret do Cloudflare Realtime.");
+    // TURN é opcional. Se não há key id, zera o TURN; senão mantém/atualiza o token.
+    const turnToken = turnKeyId ? turnTokenIn || cur.cfTurnToken : null;
+    const res = await verifyCloudflare({ appId, appSecret, turnKeyId: turnKeyId || null, turnToken: turnToken || null });
+    await upsertCreds(
+      officeId,
+      {
+        cf_app_id: appId,
+        cf_app_secret_cipher: encryptSecret(appSecret),
+        cf_app_secret_last4: last4(appSecret),
+        cf_turn_key_id: turnKeyId || null,
+        cf_turn_token_cipher: turnToken ? encryptSecret(turnToken) : null,
+        cf_turn_token_last4: turnToken ? last4(turnToken) : null,
+        cf_verified_at: res.ok ? now() : null,
+      },
+      user.id,
+    );
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return verifiedMsg("Chaves do Cloudflare", res);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Cadastra/troca as chaves do LiveKit da sede. */
+export async function saveOfficeLiveKit(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    const { user } = await assertAdmin();
+    const url = String(fd.get("livekit_url") ?? "").trim();
+    const apiKey = String(fd.get("livekit_api_key") ?? "").trim();
+    const secretIn = String(fd.get("livekit_api_secret") ?? "").trim();
+    const cur = await currentSecrets(officeId);
+    const apiSecret = secretIn || cur.livekitSecret;
+    if (!/^wss?:\/\//.test(url) || !apiKey || !apiSecret) {
+      throw new HttpError(400, "Informe a URL (wss://…), a API key e o API secret do LiveKit.");
+    }
+    const httpUrl = url.replace(/^wss:\/\//, "https://").replace(/^ws:\/\//, "http://");
+    const res = await verifyLiveKit({ httpUrl, apiKey, apiSecret });
+    await upsertCreds(
+      officeId,
+      {
+        livekit_url: url,
+        livekit_api_key: apiKey,
+        livekit_api_secret_cipher: encryptSecret(apiSecret),
+        livekit_api_secret_last4: last4(apiSecret),
+        livekit_verified_at: res.ok ? now() : null,
+      },
+      user.id,
+    );
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return verifiedMsg("Chaves do LiveKit", res);
   } catch (e) {
     return fail(e);
   }

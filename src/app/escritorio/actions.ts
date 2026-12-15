@@ -8,6 +8,7 @@ import { assertAdmin, assertOfficeManager, assertUser, HttpError } from "@/lib/a
 import { DEFAULT_LAYOUT } from "@/lib/game/map";
 import { newInviteCode, officeSlug } from "@/lib/invite";
 import { rateLimit } from "@/lib/rate-limit";
+import { seatLimitReached } from "@/lib/seats";
 import { publishServer } from "@/lib/realtime/ably-server";
 import { ch } from "@/lib/realtime/channels";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -99,7 +100,7 @@ export async function acceptInvite(_prev: ActionResult, fd: FormData): Promise<A
         .select("user_id", { count: "exact", head: true })
         .eq("office_id", office.id)
         .eq("banned", false);
-      if ((count ?? 0) >= office.max_members) throw new HttpError(400, "Esta sede já atingiu o limite de usuários.");
+      if (seatLimitReached(count ?? 0, office.max_members)) throw new HttpError(400, "Esta sede já atingiu o limite de usuários.");
     }
     if (!member) {
       const { error } = await admin.from("office_members").insert({ office_id: office.id, user_id: user.id, role: "member" });
@@ -150,7 +151,7 @@ export async function leaveOffice(_prev: ActionResult, fd: FormData): Promise<Ac
     const { error } = await admin.from("office_members").delete().eq("office_id", officeId).eq("user_id", user.id);
     if (error) throw error;
     try {
-      await publishServer(ch.control(officeId), "control", { type: "kick", userId: user.id, reason: "left" });
+      await publishServer(officeId, ch.control(officeId), "control", { type: "kick", userId: user.id, reason: "left" });
     } catch {
       /* sem Ably */
     }

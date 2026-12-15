@@ -2,9 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
 import { z } from "zod";
 import { assertUser, getProfile, HttpError } from "@/lib/auth";
-import { serverLiveKit } from "@/lib/env";
 import { handleRouteError } from "@/lib/http";
 import { assertOfficeMember, assertRoomAccess } from "@/lib/office-access";
+import { officeMedia, OfficeNotActivatedError } from "@/lib/office-credentials";
 import { rateLimit } from "@/lib/rate-limit";
 import { lk } from "@/lib/realtime/channels";
 import { verifyRoomTicket } from "@/lib/room-ticket";
@@ -34,7 +34,9 @@ export async function POST(req: NextRequest) {
     const input = body.parse(await req.json());
     const { office } = await assertOfficeMember(supabase, input.officeId, user.id);
     const profile = await getProfile(supabase, user.id);
-    const cfg = serverLiveKit();
+    const media = await officeMedia(office.id);
+    if (media.provider !== "livekit" || !media.livekit) throw new OfficeNotActivatedError();
+    const cfg = media.livekit;
 
     let roomName: string;
     if (input.kind === "room") {

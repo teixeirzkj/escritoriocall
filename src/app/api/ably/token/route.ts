@@ -2,9 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertUser, HttpError } from "@/lib/auth";
 import { handleRouteError } from "@/lib/http";
+import { officeAblyKey } from "@/lib/office-credentials";
 import { assertOfficeMember } from "@/lib/office-access";
 import { rateLimit } from "@/lib/rate-limit";
-import { ablyRest } from "@/lib/realtime/ably-server";
+import { ablyRestFor } from "@/lib/realtime/ably-server";
 import { ch } from "@/lib/realtime/channels";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,8 @@ export async function GET(req: NextRequest) {
       roomId: req.nextUrl.searchParams.get("roomId") || undefined,
     });
     await assertOfficeMember(supabase, params.officeId, user.id);
+    // Chave do Ably DA SEDE (lança 503 "não ativado" se faltar).
+    const apiKey = await officeAblyKey(params.officeId);
 
     const capability: Record<string, ("publish" | "subscribe" | "presence" | "history")[]> = {
       [ch.office(params.officeId)]: ["publish", "subscribe", "presence"],
@@ -52,7 +55,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const tokenRequest = await ablyRest().auth.createTokenRequest({
+    const tokenRequest = await ablyRestFor(apiKey).auth.createTokenRequest({
       clientId: user.id,
       capability: JSON.stringify(capability),
       ttl: 60 * 60 * 1000,

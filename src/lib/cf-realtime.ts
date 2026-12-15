@@ -1,11 +1,13 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "@/lib/auth";
-import { serverCloudflareRealtime, serverSigningSecret } from "@/lib/env";
+import { serverSigningSecret } from "@/lib/env";
+import type { CloudflareCreds } from "@/lib/office-credentials";
 
 /**
- * Cloudflare Realtime (SFU): chamadas à API com o App Secret (só no servidor) e
- * os passes de sessão que ligam cada sessão de mídia a uma pessoa, sede e sala.
+ * Cloudflare Realtime (SFU): chamadas à API com o App Secret DA SEDE (só no
+ * servidor) e os passes de sessão que ligam cada sessão de mídia a uma pessoa,
+ * sede e sala. A config (appId/appSecret/TURN) vem das chaves da sede.
  */
 
 const API = "https://rtc.live.cloudflare.com/v1";
@@ -32,8 +34,7 @@ export interface CfTracksResponse {
   errorDescription?: string;
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
-  const cfg = serverCloudflareRealtime();
+async function call<T>(cfg: CloudflareCreds, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API}/apps/${cfg.appId}${path}`, {
     method,
     headers: { Authorization: `Bearer ${cfg.appSecret}`, "Content-Type": "application/json" },
@@ -57,53 +58,56 @@ async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unkn
   return json as T;
 }
 
-export const cf = {
-  newSession: () => call<{ sessionId: string }>("POST", "/sessions/new"),
-  pushTracks: (sessionId: string, offer: SessionDescription, tracks: { mid: string; trackName: string }[]) =>
-    call<CfTracksResponse>("POST", `/sessions/${sessionId}/tracks/new`, {
-      sessionDescription: offer,
-      tracks: tracks.map((t) => ({ location: "local", mid: t.mid, trackName: t.trackName })),
-    }),
-  pullTracks: (
-    sessionId: string,
-    tracks: { sessionId: string; trackName: string; simulcast?: { preferredRid: string } }[],
-  ) =>
-    call<CfTracksResponse>("POST", `/sessions/${sessionId}/tracks/new`, {
-      tracks: tracks.map((t) => ({
-        location: "remote",
-        sessionId: t.sessionId,
-        trackName: t.trackName,
-        ...(t.simulcast
-          ? { simulcast: { preferredRid: t.simulcast.preferredRid, priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" } }
-          : {}),
-      })),
-    }),
-  renegotiate: (sessionId: string, answer: SessionDescription) =>
-    call<CfTracksResponse>("PUT", `/sessions/${sessionId}/renegotiate`, { sessionDescription: answer }),
-  closeTracks: (sessionId: string, mids: string[], offer: SessionDescription | null) =>
-    call<CfTracksResponse>("PUT", `/sessions/${sessionId}/tracks/close`, {
-      tracks: mids.map((mid) => ({ mid })),
-      ...(offer ? { sessionDescription: offer, force: false } : { force: true }),
-    }),
-  updateTracks: (
-    sessionId: string,
-    tracks: { sessionId: string; trackName: string; mid: string; preferredRid: string }[],
-  ) =>
-    call<CfTracksResponse>("PUT", `/sessions/${sessionId}/tracks/update`, {
-      tracks: tracks.map((t) => ({
-        location: "remote",
-        sessionId: t.sessionId,
-        trackName: t.trackName,
-        mid: t.mid,
-        simulcast: { preferredRid: t.preferredRid, priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" },
-      })),
-    }),
-};
+/** Cliente da API do Cloudflare Realtime para as chaves de UMA sede. */
+export function cfClient(cfg: CloudflareCreds) {
+  return {
+    newSession: () => call<{ sessionId: string }>(cfg, "POST", "/sessions/new"),
+    pushTracks: (sessionId: string, offer: SessionDescription, tracks: { mid: string; trackName: string }[]) =>
+      call<CfTracksResponse>(cfg, "POST", `/sessions/${sessionId}/tracks/new`, {
+        sessionDescription: offer,
+        tracks: tracks.map((t) => ({ location: "local", mid: t.mid, trackName: t.trackName })),
+      }),
+    pullTracks: (
+      sessionId: string,
+      tracks: { sessionId: string; trackName: string; simulcast?: { preferredRid: string } }[],
+    ) =>
+      call<CfTracksResponse>(cfg, "POST", `/sessions/${sessionId}/tracks/new`, {
+        tracks: tracks.map((t) => ({
+          location: "remote",
+          sessionId: t.sessionId,
+          trackName: t.trackName,
+          ...(t.simulcast
+            ? { simulcast: { preferredRid: t.simulcast.preferredRid, priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" } }
+            : {}),
+        })),
+      }),
+    renegotiate: (sessionId: string, answer: SessionDescription) =>
+      call<CfTracksResponse>(cfg, "PUT", `/sessions/${sessionId}/renegotiate`, { sessionDescription: answer }),
+    closeTracks: (sessionId: string, mids: string[], offer: SessionDescription | null) =>
+      call<CfTracksResponse>(cfg, "PUT", `/sessions/${sessionId}/tracks/close`, {
+        tracks: mids.map((mid) => ({ mid })),
+        ...(offer ? { sessionDescription: offer, force: false } : { force: true }),
+      }),
+    updateTracks: (
+      sessionId: string,
+      tracks: { sessionId: string; trackName: string; mid: string; preferredRid: string }[],
+    ) =>
+      call<CfTracksResponse>(cfg, "PUT", `/sessions/${sessionId}/tracks/update`, {
+        tracks: tracks.map((t) => ({
+          location: "remote",
+          sessionId: t.sessionId,
+          trackName: t.trackName,
+          mid: t.mid,
+          simulcast: { preferredRid: t.preferredRid, priorityOrdering: "asciibetical", ridNotAvailable: "asciibetical" },
+        })),
+      }),
+  };
+}
+export type CfClient = ReturnType<typeof cfClient>;
 
-/** Servidores STUN/TURN para o navegador (TURN só se a chave estiver configurada). */
-export async function iceServers(): Promise<RTCIceServer[]> {
+/** Servidores STUN/TURN para o navegador (TURN só se a sede tiver chave de TURN). */
+export async function iceServers(cfg: CloudflareCreds): Promise<RTCIceServer[]> {
   const stun: RTCIceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }];
-  const cfg = serverCloudflareRealtime();
   if (!cfg.turnKeyId || !cfg.turnToken) return stun;
   try {
     const res = await fetch(`${API}/turn/keys/${cfg.turnKeyId}/credentials/generate-ice-servers`, {

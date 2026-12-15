@@ -4,7 +4,7 @@ import { ch, type PresenceData } from "@/lib/realtime/channels";
 
 /** Quem está online no escritório agora (presença do Ably), por id de usuário. */
 export async function onlineMembers(officeId: string): Promise<Map<string, PresenceData>> {
-  const items = await presenceMembers(ch.office(officeId));
+  const items = await presenceMembers(officeId, ch.office(officeId));
   const m = new Map<string, PresenceData>();
   for (const it of items) if (it.clientId && it.data) m.set(it.clientId, it.data as PresenceData);
   return m;

@@ -1,8 +1,8 @@
 import "server-only";
-import { RoomServiceClient } from "livekit-server-sdk";
 import { z } from "zod";
-import { mediaProvider, serverLiveKit } from "@/lib/env";
-import { ablyRest } from "@/lib/realtime/ably-server";
+import type { MediaProvider } from "@/lib/env";
+import { officeAblyKey, officeActivation } from "@/lib/office-credentials";
+import { ablyRestFor } from "@/lib/realtime/ably-server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /** Limites mensais dos planos contratados (padrão: planos gratuitos). */
@@ -51,9 +51,17 @@ export async function getPlanLimits(): Promise<PlanLimits> {
   return r.success ? r.data : FREE_LIMITS;
 }
 
-async function ablyMonth() {
+export interface AblyStats {
+  messages: number;
+  connections: number;
+  channels: number;
+}
+
+/** Estatísticas do mês da chave do Ably DE UMA SEDE (null se não ativada/erro). */
+export async function officeAblyStats(officeId: string): Promise<AblyStats | null> {
   try {
-    const page = await ablyRest().stats({ unit: "month", limit: 1, direction: "backwards" });
+    const rest = ablyRestFor(await officeAblyKey(officeId));
+    const page = await rest.stats({ unit: "month", limit: 1, direction: "backwards" });
     const e = page.items[0]?.entries ?? {};
     return {
       messages: (e["messages.all.all.count"] as number | undefined) ?? 0,
@@ -65,19 +73,32 @@ async function ablyMonth() {
   }
 }
 
-async function liveKitNow() {
-  try {
-    const cfg = serverLiveKit();
-    const svc = new RoomServiceClient(cfg.httpUrl, cfg.apiKey, cfg.apiSecret);
-    const rooms = await svc.listRooms();
-    return rooms.reduce((n, r) => n + (r.numParticipants ?? 0), 0);
-  } catch {
-    return null;
-  }
+/** Soma o Ably de todas as sedes que têm chave cadastrada (visão da plataforma). */
+async function allOfficesAbly(): Promise<AblyStats | null> {
+  const { data } = await supabaseAdmin().from("office_credentials").select("office_id").not("ably_key_cipher", "is", null);
+  const ids = (data ?? []).map((r) => r.office_id as string);
+  if (!ids.length) return null;
+  const all = await Promise.all(ids.map((id) => officeAblyStats(id)));
+  const got = all.filter((s): s is AblyStats => s !== null);
+  if (!got.length) return null;
+  return {
+    messages: got.reduce((n, s) => n + s.messages, 0),
+    connections: Math.max(0, ...got.map((s) => s.connections)),
+    channels: Math.max(0, ...got.map((s) => s.channels)),
+  };
 }
 
-async function monthMedia(): Promise<{ minutes: number; bytes: number }> {
-  const { data } = await supabaseAdmin().from("media_usage").select("minutes, bytes").gte("day", monthStart());
+/** Qual(is) serviço(s) de mídia as sedes usam (para rotular os medidores). */
+async function providersInUse(): Promise<Set<MediaProvider>> {
+  const { data } = await supabaseAdmin().from("office_credentials").select("media_provider").not("media_provider", "is", null);
+  return new Set((data ?? []).map((r) => r.media_provider as MediaProvider));
+}
+
+/** Uso de mídia no mês (todas as sedes, ou só uma). */
+async function monthMedia(officeId?: string): Promise<{ minutes: number; bytes: number }> {
+  let q = supabaseAdmin().from("media_usage").select("minutes, bytes").gte("day", monthStart());
+  if (officeId) q = q.eq("office_id", officeId);
+  const { data } = await q;
   return (data ?? []).reduce(
     (acc, r) => ({ minutes: acc.minutes + ((r.minutes as number) ?? 0), bytes: acc.bytes + Number(r.bytes ?? 0) }),
     { minutes: 0, bytes: 0 },
@@ -91,7 +112,7 @@ function meter(key: keyof PlanLimits, label: string, hint: string, used: number,
   return { key, label, hint, used, limit, pct, level: levelOf(pct) };
 }
 
-/** Uso do mês x limites do plano. */
+/** Uso do mês x limites do plano (visão da plataforma, somando as sedes). */
 export async function usageMeters(): Promise<{
   meters: Meter[];
   limits: PlanLimits;
@@ -99,30 +120,56 @@ export async function usageMeters(): Promise<{
   liveOk: boolean;
   provider: "cloudflare" | "livekit";
 }> {
-  const provider = mediaProvider();
-  const [limits, media, ably, live] = await Promise.all([
+  const [limits, media, ably, providers] = await Promise.all([
     getPlanLimits(),
     monthMedia(),
-    ablyMonth(),
-    provider === "livekit" ? liveKitNow() : Promise.resolve(null),
+    allOfficesAbly(),
+    providersInUse(),
   ]);
   const meters: Meter[] = [];
-  if (provider === "cloudflare") {
-    // Em GB com uma casa decimal (o medidor guarda números inteiros de décimos).
+  const anyCf = providers.has("cloudflare") || media.bytes > 0;
+  const anyLk = providers.has("livekit") || (media.minutes > 0 && !anyCf);
+  if (anyCf) {
     const gb = Math.round((media.bytes / GB) * 10) / 10;
     meters.push(meter("cf_gb", "Cloudflare · GB recebidos no mês", "voz, vídeo e tela que as pessoas receberam (todas as sedes)", gb, limits.cf_gb));
-  } else {
+  }
+  if (anyLk) {
     meters.push(meter("livekit_minutes", "LiveKit · minutos no mês", "voz e vídeo (proximidade + reuniões), todas as sedes", media.minutes, limits.livekit_minutes));
-    if (live !== null) meters.push(meter("livekit_concurrent", "LiveKit · conectados agora", "pessoas no áudio/vídeo neste momento", live, limits.livekit_concurrent));
   }
   if (ably) {
     meters.push(
-      meter("ably_messages", "Ably · mensagens no mês", "movimento, presença, chat e avisos", ably.messages, limits.ably_messages),
-      meter("ably_connections", "Ably · pico de conexões", "pessoas conectadas ao mesmo tempo (no mês)", ably.connections, limits.ably_connections),
-      meter("ably_channels", "Ably · pico de canais", "canais abertos ao mesmo tempo (no mês)", ably.channels, limits.ably_channels),
+      meter("ably_messages", "Ably · mensagens no mês", "movimento, presença, chat e avisos (todas as sedes)", ably.messages, limits.ably_messages),
+      meter("ably_connections", "Ably · pico de conexões", "maior pico entre as sedes (no mês)", ably.connections, limits.ably_connections),
+      meter("ably_channels", "Ably · pico de canais", "maior pico entre as sedes (no mês)", ably.channels, limits.ably_channels),
     );
   }
-  return { meters, limits, ablyOk: ably !== null, liveOk: provider === "cloudflare" || live !== null, provider };
+  return { meters, limits, ablyOk: ably !== null, liveOk: true, provider: anyCf || !anyLk ? "cloudflare" : "livekit" };
+}
+
+/** Uso do mês de UMA sede (para o admin e para o gestor dela). */
+export async function officeUsage(officeId: string): Promise<{
+  provider: MediaProvider | null;
+  media: { minutes: number; bytes: number };
+  ably: AblyStats | null;
+  meters: Meter[];
+  limits: PlanLimits;
+}> {
+  const [limits, act, media] = await Promise.all([getPlanLimits(), officeActivation(officeId), monthMedia(officeId)]);
+  const ably = act.ably ? await officeAblyStats(officeId) : null;
+  const meters: Meter[] = [];
+  if (act.provider === "cloudflare") {
+    const gb = Math.round((media.bytes / GB) * 10) / 10;
+    meters.push(meter("cf_gb", "Cloudflare · GB recebidos no mês", "voz, vídeo e tela que as pessoas desta sede receberam", gb, limits.cf_gb));
+  } else if (act.provider === "livekit") {
+    meters.push(meter("livekit_minutes", "LiveKit · minutos no mês", "voz e vídeo desta sede (proximidade + reuniões)", media.minutes, limits.livekit_minutes));
+  }
+  if (ably) {
+    meters.push(
+      meter("ably_messages", "Ably · mensagens no mês", "movimento, presença, chat e avisos desta sede", ably.messages, limits.ably_messages),
+      meter("ably_connections", "Ably · pico de conexões", "pessoas conectadas ao mesmo tempo (no mês)", ably.connections, limits.ably_connections),
+    );
+  }
+  return { provider: act.provider, media, ably, meters, limits };
 }
 
 let cache: { at: number; meters: Meter[] } | null = null;

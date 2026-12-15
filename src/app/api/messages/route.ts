@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertUser, HttpError } from "@/lib/auth";
-import { serverAbly } from "@/lib/env";
 import { handleRouteError } from "@/lib/http";
 import { assertOfficeMember, assertRoomAccess } from "@/lib/office-access";
 import { rateLimit } from "@/lib/rate-limit";
@@ -65,7 +64,6 @@ export async function POST(req: NextRequest) {
     const { user, supabase } = await assertUser();
     const rl = rateLimit(`msg:${user.id}`, 12, 10_000);
     if (!rl.ok) throw new HttpError(429, `Calma! Aguarde ${rl.retryAfter}s para enviar de novo.`);
-    serverAbly(); // falha cedo se o Ably não estiver configurado
 
     const input = postSchema.parse(await req.json());
     await assertOfficeMember(supabase, input.officeId, user.id);
@@ -91,12 +89,12 @@ export async function POST(req: NextRequest) {
     }
     const msg = data as unknown as ChatMessage;
 
-    if (input.scope === "office") await publishServer(ch.chat(input.officeId), "message", msg);
-    if (input.scope === "room") await publishServer(ch.room(input.officeId, input.roomId), "message", msg);
+    if (input.scope === "office") await publishServer(input.officeId, ch.chat(input.officeId), "message", msg);
+    if (input.scope === "room") await publishServer(input.officeId, ch.room(input.officeId, input.roomId), "message", msg);
     if (input.scope === "dm") {
       await Promise.all([
-        publishServer(ch.dm(input.officeId, input.peerId), "message", msg),
-        publishServer(ch.dm(input.officeId, user.id), "message", msg),
+        publishServer(input.officeId, ch.dm(input.officeId, input.peerId), "message", msg),
+        publishServer(input.officeId, ch.dm(input.officeId, user.id), "message", msg),
       ]);
     }
     return NextResponse.json({ message: msg }, { status: 201 });

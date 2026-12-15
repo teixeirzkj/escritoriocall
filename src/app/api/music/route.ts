@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertUser, HttpError } from "@/lib/auth";
-import { serverAbly } from "@/lib/env";
 import { handleRouteError } from "@/lib/http";
 import {
   type MusicEvent,
@@ -53,8 +52,8 @@ async function saveMusic(t: Target, next: MusicState | null) {
 }
 
 async function publishMusic(t: Target, event: MusicEvent) {
-  if (t.roomId) await publishServer(ch.room(t.officeId, t.roomId), "music", event);
-  else await publishServer(ch.office(t.officeId), "zone-music", { ...event, zone: t.zone });
+  if (t.roomId) await publishServer(t.officeId, ch.room(t.officeId, t.roomId), "music", event);
+  else await publishServer(t.officeId, ch.office(t.officeId), "zone-music", { ...event, zone: t.zone });
 }
 
 function asState(v: unknown): MusicState | null {
@@ -146,7 +145,6 @@ export async function POST(req: NextRequest) {
     const { user, supabase } = await assertUser();
     const rl = rateLimit(`music:${user.id}`, 15, 10_000);
     if (!rl.ok) throw new HttpError(429, `Calma! Aguarde ${rl.retryAfter}s.`);
-    serverAbly();
 
     const input = action.parse(await req.json());
     await assertOfficeMember(supabase, input.officeId, user.id);

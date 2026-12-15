@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       const rl = rateLimit(`knock:${user.id}:${room.id}`, 3, 30_000);
       if (!rl.ok) throw new HttpError(429, `Aguarde ${rl.retryAfter}s para bater de novo.`);
       const msg: KnockMsg = { fromId: user.id, fromName: myName, roomId: room.id };
-      await publishServer(ch.room(input.officeId, room.id), "knock", msg);
+      await publishServer(input.officeId, ch.room(input.officeId, room.id), "knock", msg);
       return NextResponse.json({ ok: true });
     }
 
@@ -51,8 +51,8 @@ export async function POST(req: NextRequest) {
       ticket: input.accept ? issueRoomTicket(room.id, input.toUserId) : null,
       byName: myName,
     };
-    await publishServer(ch.dm(input.officeId, input.toUserId), "knock-answer", answer);
-    await publishServer(ch.room(input.officeId, room.id), "knock-resolved", { fromId: input.toUserId });
+    await publishServer(input.officeId, ch.dm(input.officeId, input.toUserId), "knock-answer", answer);
+    await publishServer(input.officeId, ch.room(input.officeId, room.id), "knock-resolved", { fromId: input.toUserId });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleRouteError(e);

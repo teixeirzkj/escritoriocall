@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
       attendees,
     });
     if (error) throw error;
-    await publishServer(ch.control(input.officeId), "control", { type: "bookings-updated" });
+    await publishServer(input.officeId, ch.control(input.officeId), "control", { type: "bookings-updated" });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleRouteError(e);
@@ -151,7 +151,7 @@ export async function DELETE(req: NextRequest) {
     }
     const { error } = await admin.from("room_bookings").delete().eq("id", input.id);
     if (error) throw error;
-    await publishServer(ch.control(input.officeId), "control", { type: "bookings-updated" });
+    await publishServer(input.officeId, ch.control(input.officeId), "control", { type: "bookings-updated" });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleRouteError(e);

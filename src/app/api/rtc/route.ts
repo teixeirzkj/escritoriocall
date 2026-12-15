@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertUser, HttpError } from "@/lib/auth";
-import { cf, iceServers, issueRtcTicket, verifyRtcTicket, type RtcClaims } from "@/lib/cf-realtime";
+import { cfClient, iceServers, issueRtcTicket, verifyRtcTicket, type RtcClaims } from "@/lib/cf-realtime";
 import { handleRouteError } from "@/lib/http";
 import { assertOfficeMember, assertRoomAccess } from "@/lib/office-access";
+import { type CloudflareCreds, officeMedia, OfficeNotActivatedError } from "@/lib/office-credentials";
 import { rateLimit } from "@/lib/rate-limit";
 import { verifyRoomTicket } from "@/lib/room-ticket";
 import { onlineMembers } from "@/lib/server-presence";
@@ -55,6 +56,13 @@ function peer(tk: string, mine: RtcClaims): RtcClaims | null {
   return c && c.o === mine.o && c.r === mine.r ? c : null;
 }
 
+/** Chaves do Cloudflare DA SEDE (para qualquer operação após o passe da sessão). */
+async function cfFor(officeId: string): Promise<CloudflareCreds> {
+  const media = await officeMedia(officeId);
+  if (media.provider !== "cloudflare" || !media.cloudflare) throw new OfficeNotActivatedError();
+  return media.cloudflare;
+}
+
 /**
  * Áudio e vídeo pelo Cloudflare Realtime. O App Secret fica só aqui: o navegador fala
  * com esta rota, que confere quem pode publicar e quem pode receber de quem.
@@ -90,18 +98,22 @@ export async function POST(req: NextRequest) {
             throw new HttpError(409, `A sala "${room.name}" está cheia (${room.capacity} pessoas).`);
           }
         }
-        const [{ sessionId }, ice] = await Promise.all([cf.newSession(), iceServers()]);
+        const cfg = await cfFor(office.id);
+        const cf = cfClient(cfg);
+        const [{ sessionId }, ice] = await Promise.all([cf.newSession(), iceServers(cfg)]);
         const tk = issueRtcTicket({ s: sessionId, o: office.id, r: roomId, u: user.id });
         return NextResponse.json({ sessionId, tk, iceServers: ice }, { headers: { "Cache-Control": "no-store" } });
       }
       case "push": {
         const me = own(input.tk, user.id);
+        const cf = cfClient(await cfFor(me.o));
         return NextResponse.json(await cf.pushTracks(me.s, input.offer, input.tracks));
       }
       case "pull": {
         const me = own(input.tk, user.id);
         // Quem foi removido da sede não recebe mais nada.
         await assertOfficeMember(supabase, me.o, user.id);
+        const cf = cfClient(await cfFor(me.o));
         // Passes inválidos (outra sala, expirado) voltam como recusados, sem derrubar os outros.
         const rejected: { session: string | null; trackName: string }[] = [];
         const tracks: { sessionId: string; trackName: string; simulcast?: { preferredRid: string } }[] = [];
@@ -115,14 +127,17 @@ export async function POST(req: NextRequest) {
       }
       case "renegotiate": {
         const me = own(input.tk, user.id);
+        const cf = cfClient(await cfFor(me.o));
         return NextResponse.json(await cf.renegotiate(me.s, input.answer));
       }
       case "close": {
         const me = own(input.tk, user.id);
+        const cf = cfClient(await cfFor(me.o));
         return NextResponse.json(await cf.closeTracks(me.s, input.mids, input.offer ?? null));
       }
       case "quality": {
         const me = own(input.tk, user.id);
+        const cf = cfClient(await cfFor(me.o));
         const tracks = input.tracks.flatMap((t) => {
           const p = peer(t.tk, me);
           return p ? [{ sessionId: p.s, trackName: t.trackName, mid: t.mid, preferredRid: t.rid }] : [];
