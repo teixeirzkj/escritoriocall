@@ -18,6 +18,22 @@ function erro(origin: string, motivo: string) {
   return NextResponse.redirect(new URL(`/academy/erro?motivo=${encodeURIComponent(motivo)}`, origin), { status: 303 });
 }
 
+/**
+ * Link vencido ou já usado, mas a pessoa JÁ tem sessão aberta no Escritório (ex.: a aba ficou
+ * aberta, recarregou a página ou voltou pelo histórico): segue direto para o escritório em vez
+ * de mostrar erro. Sem sessão, mantém a página de erro.
+ */
+async function seguirSeLogado(origin: string, motivo: string) {
+  try {
+    const sb = await supabaseServer();
+    const { data } = await sb.auth.getUser();
+    if (data.user) return NextResponse.redirect(new URL("/escritorio", origin), { status: 303 });
+  } catch {
+    // sem sessão: cai no erro
+  }
+  return erro(origin, motivo);
+}
+
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
   if (!academyEnabled()) return erro(origin, "desligado");
@@ -31,7 +47,8 @@ export async function GET(req: NextRequest) {
     payload = verifyAcademyToken(token, { audiences: cfg.featureSlugs, secret: cfg.secret });
   } catch (e) {
     const code = e instanceof AcademyTokenError ? e.code : "bad_format";
-    return erro(origin, code === "expired" ? "expirado" : code === "bad_aud" ? "projeto" : "invalido");
+    if (code === "expired") return seguirSeLogado(origin, "expirado");
+    return erro(origin, code === "bad_aud" ? "projeto" : "invalido");
   }
 
   const admin = supabaseAdmin();
@@ -44,7 +61,7 @@ export async function GET(req: NextRequest) {
     console.error("[academy/entrar] jti", e);
     return erro(origin, "erro");
   }
-  if (!fresh) return erro(origin, "reaproveitado");
+  if (!fresh) return seguirSeLogado(origin, "reaproveitado");
 
   // Sede + conta + vínculo (respeitando o limite de pessoas).
   let result;
