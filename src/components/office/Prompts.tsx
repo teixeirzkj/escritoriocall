@@ -1,7 +1,58 @@
 "use client";
 
-import { BellRing, CalendarClock, Check, DoorClosed, Navigation, Pin, X } from "lucide-react";
+import { BellRing, CalendarClock, Check, DoorClosed, Navigation, Pin, UserPlus, X } from "lucide-react";
 import type { KnockMsg, RingMsg } from "@/lib/realtime/channels";
+
+export interface GuestReqView {
+  guestId: string;
+  name: string;
+  roomName: string | null;
+}
+
+/** Pedidos de entrada de convidados (para quem gerou o link ou está na sala). */
+export function GuestRequests({
+  reqs,
+  busyId,
+  onAnswer,
+}: {
+  reqs: GuestReqView[];
+  busyId: string | null;
+  onAnswer: (guestId: string, accept: boolean) => void;
+}) {
+  if (!reqs.length) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-16 z-[60] flex flex-col items-center gap-2 px-3">
+      {reqs.map((g) => (
+        <div
+          key={g.guestId}
+          role="alertdialog"
+          aria-label={`${g.name} (convidado) quer entrar`}
+          className="panel-in pointer-events-auto flex w-full max-w-sm items-center gap-3 rounded-2xl border-2 border-[#5b6ee1] bg-[var(--panel)] p-3 shadow-[0_0_0_6px_rgba(91,110,225,0.18)]"
+        >
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#5b6ee1] text-white">
+            <UserPlus size={18} />
+          </span>
+          <div className="min-w-0 flex-1 text-sm text-white">
+            <b className="font-semibold">{g.name}</b> <span className="text-[#9fb6ff]">(convidado)</span> quer entrar
+            <div className="truncate text-xs text-[var(--muted)]">{g.roomName ? `Perto de: ${g.roomName}` : "No escritório"}</div>
+          </div>
+          <button type="button" disabled={busyId === g.guestId} onClick={() => onAnswer(g.guestId, true)} className="btn-primary h-9 shrink-0 px-3 text-sm">
+            <Check size={14} /> Aceitar
+          </button>
+          <button
+            type="button"
+            disabled={busyId === g.guestId}
+            onClick={() => onAnswer(g.guestId, false)}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-white/10 hover:text-white"
+            aria-label={`Recusar ${g.name}`}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Lembrete da agenda: "Sua reunião começa às 14:00 na Sala 01". */
 export function BookingReminder({

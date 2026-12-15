@@ -25,7 +25,8 @@ import { ChatPanel } from "./ChatPanel";
 import { ControlBar } from "./ControlBar";
 import { ParticipantsPanel, type ParticipantRow } from "./ParticipantsPanel";
 import { PipMeeting } from "./PipMeeting";
-import { BookingReminder, DeskPrompt, KnockRequests, RingPrompt } from "./Prompts";
+import { BookingReminder, DeskPrompt, GuestRequests, KnockRequests, RingPrompt } from "./Prompts";
+import { GuestInviteDialog } from "./GuestInviteDialog";
 import { AgendaDialog, type NewBooking } from "./AgendaDialog";
 import { type Booking, dueReminders, fmtTime, isMine, roomSchedule, sameDay } from "@/lib/bookings";
 import { applyBoard, type BoardMsg, type BoardState, chunkStrokes, EMPTY_BOARD, isSyncResponder, type Stroke } from "@/lib/board";
@@ -72,11 +73,17 @@ export interface OfficeClientProps {
   desks: { index: number; userId: string; name: string }[];
   me: { id: string; name: string; avatar: AvatarConfig; isAdmin: boolean; isManager: boolean };
   settings: UserSettings;
+  /** Visitante temporário (link de convidado): esconde recursos de membro. */
+  guest?: boolean;
+  /** Saída do convidado (encerra a sessão); membros voltam para a lista de sedes. */
+  onExit?: () => void;
 }
 
 type Panel = "none" | "participants" | "chat";
+type GuestReq = Extract<ControlMsg, { type: "guest-request" }>;
 
-export function OfficeClient({ office, layout, rooms, desks, me, settings: initialSettings }: OfficeClientProps) {
+export function OfficeClient({ office, layout, rooms, desks, me, settings: initialSettings, guest, onExit }: OfficeClientProps) {
+  const isGuest = Boolean(guest);
   // Antes de tudo: o mapa desta sede (salas, mesas, lazer) vira o mapa atual.
   useState(() => {
     applyOfficeMap(layout);
@@ -89,7 +96,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     const seat = mine ? DESK_SEATS[mine.index] : null;
     return seat ? { x: seat.x, y: seat.y } : { x: SPAWN.x, y: SPAWN.y };
   });
-  const [bridge] = useState(() => new GameBridge({ id: me.id, name: me.name, avatar: me.avatar, x: startAt.x, y: startAt.y }));
+  const [bridge] = useState(() => new GameBridge({ id: me.id, name: me.name, avatar: me.avatar, x: startAt.x, y: startAt.y, guest: isGuest }));
   const [status, setStatusState] = useState<StatusKey>("disponivel");
   const [hand, setHand] = useState(false);
   const [ring, setRing] = useState<RingMsg | null>(null);
@@ -136,6 +143,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   /** Busca o que está tocando na sala (ao entrar e quando o canal em tempo real fica pronto). */
   const loadMusic = useCallback(
     (rid: string) => {
+      if (isGuest) return; // convidado não controla/ouve a caixa de som das salas
       void fetch(`/api/music?officeId=${office.id}&roomId=${rid}`)
         .then((r) => (r.ok ? (r.json() as Promise<MusicEvent>) : null))
         .then((e) => {
@@ -143,7 +151,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         })
         .catch(() => {});
     },
-    [office.id, onMusic],
+    [office.id, onMusic, isGuest],
   );
   // Caixas de som do corredor e da área de lazer (uma música por área).
   const [zoneMusic, setZoneMusic] = useState<Record<string, MusicSnapshot>>({});
@@ -168,6 +176,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   // ---------------------------------------------------------------------------
   const [agendaOpen, setAgendaOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [guestInviteOpen, setGuestInviteOpen] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   /** Relógio da agenda (atualiza a cada 20 s). */
@@ -175,6 +184,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   const [reminder, setReminder] = useState<Booking | null>(null);
   const remindedRef = useRef<Set<string>>(new Set());
   const loadBookings = useCallback(() => {
+    if (isGuest) return; // convidado não usa a agenda das salas
     void fetch(`/api/bookings?officeId=${office.id}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ bookings: Booking[]; members: { id: string; name: string }[] }>) : null))
       .then((j) => {
@@ -183,7 +193,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         setMembers(j.members);
       })
       .catch(() => {});
-  }, [office.id]);
+  }, [office.id, isGuest]);
   useEffect(() => {
     loadBookings();
     const tick = window.setInterval(() => setClock(Date.now()), 20_000);
@@ -198,13 +208,26 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   // Tempo real (Ably)
   // ---------------------------------------------------------------------------
   const mediaResetRef = useRef<((roomIds: (string | null)[]) => void) | null>(null);
+  // Pedidos de convidado que ESTA pessoa pode liberar (membro).
+  const [guestReqs, setGuestReqs] = useState<GuestReq[]>([]);
   const onControl = useCallback(
     (msg: ControlMsg) => {
       if (msg?.type === "rooms-updated" || msg?.type === "office-updated") router.refresh();
       if (msg?.type === "bookings-updated") loadBookings();
       if (msg?.type === "media-reset") mediaResetRef.current?.(msg.roomIds);
+      if (msg?.type === "guest-request") {
+        // Recebe quem gerou o link e quem está na sala indicada (ou gestor, se o
+        // link não indica sala). O servidor exige ser membro para aprovar.
+        const eligible =
+          me.id === msg.createdBy || (msg.roomId ? meetingIdRef.current === msg.roomId : me.isManager);
+        if (eligible) {
+          playChime("knock");
+          setGuestReqs((prev) => (prev.some((g) => g.guestId === msg.guestId) ? prev : [...prev, msg]));
+        }
+      }
+      if (msg?.type === "guest-resolved") setGuestReqs((prev) => prev.filter((g) => g.guestId !== msg.guestId));
     },
-    [router, loadBookings],
+    [router, loadBookings, me.id, me.isManager],
   );
 
 
@@ -222,6 +245,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     tab: "",
     status: "disponivel",
     hand: false,
+    guest: isGuest,
   }));
 
   // Status salvo neste navegador (lido depois da montagem para não divergir do HTML do servidor).
@@ -298,6 +322,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     myId: me.id,
     maxOnline: office.maxOnline,
     bridge,
+    guest: isGuest,
     initialPresence,
     onChat: chat.receive,
     onControl,
@@ -633,6 +658,11 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         toast(`${room.name} é restrita: peça acesso a um administrador.`, "error");
         return;
       }
+      // Convidado não entra em sala trancada (não bate na porta).
+      if (isGuest && room.lockedBy && meetingId !== room.id) {
+        toast(`${room.name} está trancada no momento.`, "info");
+        return;
+      }
       // Trancada por alguém que ainda está dentro: precisa bater na porta.
       if (room.lockedBy && room.lockedBy !== me.id && !ticket && meetingId !== room.id) {
         const lockerInside = rosterRef.current.some((r) => r.id === room.lockedBy && r.data.roomId === room.id);
@@ -679,7 +709,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       }
       setJoining(false);
     },
-    [joining, meetingId, occupancy, media.status, bridge, roomsById, mediaJoin, mediaLeave, setRoomChannel, stepOutside, toast, me.id, knock],
+    [joining, meetingId, occupancy, media.status, bridge, roomsById, mediaJoin, mediaLeave, setRoomChannel, stepOutside, toast, me.id, knock, isGuest],
   );
 
   // Resposta à batida: entra com o passe ou avisa que não abriram.
@@ -887,7 +917,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
   }, [meetingId, boardSend, me.id]);
 
   // Área com caixa de som (fora das reuniões): busca o que está tocando ao entrar.
-  const musicZone = !meetingId && isMusicZone(zoneKey) ? zoneKey : null;
+  const musicZone = !meetingId && !isGuest && isMusicZone(zoneKey) ? zoneKey : null;
   useEffect(() => {
     if (!musicZone) return;
     void fetch(`/api/music?officeId=${office.id}&zone=${musicZone}`)
@@ -954,11 +984,12 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           return;
         }
         bridge.teleport(d.x, d.y, d.dir);
+        if (isGuest) return; // convidado não reserva mesa fixa
         setDeskPrompt(d.index);
       },
     });
     return () => bridge.setHandlers({ onSeatClick: null, onDeskClick: null, onItemClick: null });
-  }, [bridge, roomsByZone, joinMeeting, toast, holdItem]);
+  }, [bridge, roomsByZone, joinMeeting, toast, holdItem, isGuest]);
 
   // Atalho "E" para entrar na sala.
   useEffect(() => {
@@ -998,6 +1029,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         statusEmoji: statusInfo(status).emoji,
         statusLabel: statusInfo(status).label,
         hand,
+        guest: isGuest,
       },
     ];
     for (const r of rt.roster) {
@@ -1016,10 +1048,11 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         statusEmoji: statusInfo(r.data.status).emoji,
         statusLabel: statusInfo(r.data.status).label,
         hand: Boolean(r.data.hand),
+        guest: Boolean(r.data.guest),
       });
     }
     return rows;
-  }, [rt.roster, me, bridge, media.mic, media.cam, media.screen, speakers, nearIds, meetingId, zoneKey, roomsById, status, hand]);
+  }, [rt.roster, me, bridge, media.mic, media.cam, media.screen, speakers, nearIds, meetingId, zoneKey, roomsById, status, hand, isGuest]);
 
   const openDm = useCallback((peerId: string) => {
     setChatThread(`dm:${peerId}`);
@@ -1242,6 +1275,11 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         await switchDevice("videoinput", next.video_input_id);
       if (next.audio_output_id && next.audio_output_id !== settings.audio_output_id)
         await switchDevice("audiooutput", next.audio_output_id);
+      if (isGuest) {
+        // Convidado não tem conta: as preferências valem só nesta sessão.
+        toast("Preferências aplicadas nesta visita.", "success");
+        return;
+      }
       const { error } = await supabaseBrowser()
         .from("user_settings")
         .upsert({
@@ -1257,7 +1295,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       if (error) toast("Não foi possível salvar as configurações", "error");
       else toast("Configurações salvas", "success");
     },
-    [bridge, switchDevice, me.id, settings, toast],
+    [bridge, switchDevice, me.id, settings, toast, isGuest],
   );
 
   // O volume geral é aplicado depois que o novo valor chega ao hook de mídia.
@@ -1271,7 +1309,40 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     gameRef.current?.setZoom(clamped);
   }, []);
 
-  const exitOffice = useCallback(() => router.push("/escritorio"), [router]);
+  const exitOffice = useCallback(() => {
+    if (onExit) onExit();
+    else router.push("/escritorio");
+  }, [onExit, router]);
+
+  // Pedido de convidado: liberar ou recusar.
+  const [guestBusy, setGuestBusy] = useState<string | null>(null);
+  const answerGuest = useCallback(
+    async (guestId: string, accept: boolean) => {
+      setGuestBusy(guestId);
+      const r = await fetch("/api/guest/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guestId, accept }),
+      }).catch(() => null);
+      setGuestBusy(null);
+      setGuestReqs((prev) => prev.filter((g) => g.guestId !== guestId));
+      if (!r?.ok) {
+        const j = (await r?.json().catch(() => ({}))) as { error?: string } | undefined;
+        toast(j?.error ?? "Não foi possível responder ao convidado.", "error");
+      } else if (accept) {
+        toast("Convidado liberado.", "success");
+      }
+    },
+    [toast],
+  );
+  // O pedido some sozinho depois de 5 min sem resposta (igual ao lado do convidado).
+  useEffect(() => {
+    if (!guestReqs.length) return;
+    const t = window.setInterval(() => {
+      setGuestReqs((prev) => prev.filter((g) => Date.now() - g.requestedAt < 5 * 60 * 1000));
+    }, 10_000);
+    return () => window.clearInterval(t);
+  }, [guestReqs.length]);
 
   // Reunião em tela cheia cobre o mapa: ele passa a redesenhar só 4x/s, liberando processador
   // para o vídeo e a transmissão de tela.
@@ -1333,8 +1404,9 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         nearCount={inMeeting ? 0 : nearIds.length}
         status={status}
         onStatus={changeStatus}
-        onAgenda={() => setAgendaOpen(true)}
+        onAgenda={isGuest ? null : () => setAgendaOpen(true)}
         onInvite={office.inviteCode ? () => setInviteOpen(true) : null}
+        onInviteGuest={isGuest ? null : () => setGuestInviteOpen(true)}
         agendaCount={myTodayCount}
         noise={media.noise}
         onNoise={(on) => void media.setNoiseSuppression(on)}
@@ -1392,6 +1464,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           onMessage={openDm}
           onGoTo={goTo}
           onRing={(id) => void sendRing(id)}
+          allowContact={!isGuest}
         />
       )}
       {panel === "chat" && (
@@ -1404,6 +1477,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           people={participantRows.filter((p) => !p.isMe)}
           onClose={() => setPanel("none")}
           onFocusChange={(f) => bridge.setInputEnabled(!f)}
+          allowDm={!isGuest}
         />
       )}
 
@@ -1455,7 +1529,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           pipWindow.document.body,
         )}
 
-      {inMeeting && meetingRoom && (
+      {inMeeting && meetingRoom && !isGuest && (
         <RoomSpeaker
           key={meetingRoom.id}
           officeId={office.id}
@@ -1467,7 +1541,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         />
       )}
 
-      {musicZone && (
+      {musicZone && !isGuest && (
         <RoomSpeaker
           key={`zona-${musicZone}`}
           officeId={office.id}
@@ -1615,6 +1689,16 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         />
       )}
       {inMeeting && <KnockRequests knocks={knocks} busy={knockBusy} onAnswer={(k, a) => void answerKnock(k, a)} />}
+      {!isGuest && (
+        <GuestRequests
+          reqs={guestReqs.map((g) => ({ guestId: g.guestId, name: g.name, roomName: g.roomName }))}
+          busyId={guestBusy}
+          onAnswer={(id, a) => void answerGuest(id, a)}
+        />
+      )}
+      {guestInviteOpen && (
+        <GuestInviteDialog officeId={office.id} roomId={meetingId} onClose={() => setGuestInviteOpen(false)} />
+      )}
       {deskPrompt !== null && !inMeeting && (
         <DeskPrompt
           ownerName={desks.find((d) => d.index === deskPrompt && d.userId !== me.id)?.name ?? null}

@@ -21,6 +21,8 @@ export interface ParticipantRow {
   statusEmoji: string;
   statusLabel: string;
   hand: boolean;
+  /** Visitante temporário (selo "Convidado"). */
+  guest?: boolean;
 }
 
 interface Props {
@@ -29,9 +31,11 @@ interface Props {
   onMessage: (id: string) => void;
   onGoTo: (id: string) => void;
   onRing: (id: string) => void;
+  /** Quem vê pode chamar/mandar DM (false para convidados). */
+  allowContact?: boolean;
 }
 
-export function ParticipantsPanel({ rows, onClose, onMessage, onGoTo, onRing }: Props) {
+export function ParticipantsPanel({ rows, onClose, onMessage, onGoTo, onRing, allowContact = true }: Props) {
   const [q, setQ] = useState("");
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -78,6 +82,7 @@ export function ParticipantsPanel({ rows, onClose, onMessage, onGoTo, onRing }: 
                 <span className="shrink-0 text-xs" title={r.statusLabel} aria-label={`Status: ${r.statusLabel}`}>{r.statusEmoji}</span>
                 {r.hand && <span className="shrink-0 text-xs" title="Mão levantada" aria-label="Mão levantada">✋</span>}
                 {r.isMe && <span className="rounded bg-white/10 px-1.5 text-[10px] text-[var(--muted)]">você</span>}
+                {r.guest && <span className="rounded bg-[#5b6ee1]/20 px-1.5 text-[10px] text-[#9fb6ff]">convidado</span>}
                 {r.near && <span className="rounded bg-[var(--amber)]/15 px-1.5 text-[10px] text-[var(--amber)]">perto</span>}
               </div>
               <div className={`truncate text-xs ${r.inMeeting ? "text-[#9fb6ff]" : "text-[var(--muted)]"}`}>{r.label}</div>
@@ -89,12 +94,16 @@ export function ParticipantsPanel({ rows, onClose, onMessage, onGoTo, onRing }: 
             </div>
             {!r.isMe && (
               <div className="flex gap-1 sm:opacity-0 sm:transition sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                <button type="button" onClick={() => onRing(r.id)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10" title={`Chamar ${r.name}`} aria-label={`Chamar ${r.name}`}>
-                  <BellRing size={15} />
-                </button>
-                <button type="button" onClick={() => onMessage(r.id)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10" title={`Mensagem para ${r.name}`} aria-label={`Mensagem para ${r.name}`}>
-                  <MessageSquare size={15} />
-                </button>
+                {allowContact && (
+                  <>
+                    <button type="button" onClick={() => onRing(r.id)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10" title={`Chamar ${r.name}`} aria-label={`Chamar ${r.name}`}>
+                      <BellRing size={15} />
+                    </button>
+                    <button type="button" onClick={() => onMessage(r.id)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10" title={`Mensagem para ${r.name}`} aria-label={`Mensagem para ${r.name}`}>
+                      <MessageSquare size={15} />
+                    </button>
+                  </>
+                )}
                 <button type="button" onClick={() => onGoTo(r.id)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10" title={`Ir até ${r.name}`} aria-label={`Ir até ${r.name}`}>
                   <Navigation size={15} />
                 </button>

@@ -32,6 +32,8 @@ export interface RemoteView {
   near: boolean;
   /** Emoji(s) antes do nome: status e mão levantada. */
   badge: string;
+  /** Visitante temporário: mostra o selo "Convidado". */
+  guest: boolean;
   /** O que está na mão (café, água...). */
   item: string | null;
   /** Timestamp da última atualização de posição (ms). */
@@ -54,6 +56,7 @@ export interface LocalView {
   mic: boolean;
   speaking: boolean;
   badge: string;
+  guest: boolean;
   item: string | null;
 }
 
@@ -97,7 +100,7 @@ export class GameBridge {
   deskNames: string[] = [];
   deskVersion = 0;
 
-  constructor(local: { id: string; name: string; avatar: AvatarConfig; x?: number; y?: number }) {
+  constructor(local: { id: string; name: string; avatar: AvatarConfig; x?: number; y?: number; guest?: boolean }) {
     this.local = {
       id: local.id,
       name: local.name,
@@ -109,6 +112,7 @@ export class GameBridge {
       mic: false,
       speaking: false,
       badge: "",
+      guest: Boolean(local.guest),
       item: null,
     };
   }
@@ -175,6 +179,7 @@ export class GameBridge {
         inMeeting: false,
         near: false,
         badge: "",
+        guest: false,
         item: null,
         updatedAt: 0,
         ...patch,

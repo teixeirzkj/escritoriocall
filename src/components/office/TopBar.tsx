@@ -24,9 +24,12 @@ interface Props {
   nearCount: number;
   status: StatusKey;
   onStatus: (s: StatusKey) => void;
-  onAgenda: () => void;
+  /** Agenda das salas (null para convidados). */
+  onAgenda: (() => void) | null;
   /** Convidar pessoas (só para quem administra). */
   onInvite: (() => void) | null;
+  /** Convidar um visitante externo (link de convidado): qualquer membro. */
+  onInviteGuest: (() => void) | null;
   /** Minhas reuniões de hoje (ainda por acontecer). */
   agendaCount: number;
   /** Supressor de ruído do microfone. */
@@ -153,22 +156,36 @@ export function TopBar(p: Props) {
             <span className="hidden sm:inline">Convidar</span>
           </button>
         )}
+        {p.onInviteGuest && (
+          <button
+            type="button"
+            onClick={p.onInviteGuest}
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c42]/90 px-2.5 text-xs text-[var(--text)] shadow-xl backdrop-blur hover:bg-white/10 sm:px-3"
+            aria-label="Convidar um visitante externo"
+            title="Convidar visitante (link temporário)"
+          >
+            <UserPlus size={15} className="text-[#9fb6ff]" />
+            <span className="hidden sm:inline">Visitante</span>
+          </button>
+        )}
         <NoiseButton noise={p.noise} onNoise={p.onNoise} />
-        <button
-          type="button"
-          onClick={p.onAgenda}
-          className="relative flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c42]/90 px-2.5 text-xs text-[var(--text)] shadow-xl backdrop-blur hover:bg-white/10 sm:px-3"
-          aria-label={p.agendaCount ? `Agenda das salas (${p.agendaCount} reunião(ões) suas hoje)` : "Agenda das salas"}
-          title="Agenda das salas"
-        >
-          <CalendarDays size={15} className="text-[var(--amber)]" />
-          <span className="hidden sm:inline">Agenda</span>
-          {p.agendaCount > 0 && (
-            <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-[var(--coral)] px-1 text-center text-[10px] font-bold leading-5 text-white">
-              {p.agendaCount}
-            </span>
-          )}
-        </button>
+        {p.onAgenda && (
+          <button
+            type="button"
+            onClick={p.onAgenda}
+            className="relative flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c42]/90 px-2.5 text-xs text-[var(--text)] shadow-xl backdrop-blur hover:bg-white/10 sm:px-3"
+            aria-label={p.agendaCount ? `Agenda das salas (${p.agendaCount} reunião(ões) suas hoje)` : "Agenda das salas"}
+            title="Agenda das salas"
+          >
+            <CalendarDays size={15} className="text-[var(--amber)]" />
+            <span className="hidden sm:inline">Agenda</span>
+            {p.agendaCount > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-[var(--coral)] px-1 text-center text-[10px] font-bold leading-5 text-white">
+                {p.agendaCount}
+              </span>
+            )}
+          </button>
+        )}
         {p.zoneLabel && (
           <div className="hidden items-center gap-1.5 rounded-xl border border-white/10 bg-[#131c42]/90 px-3 py-2 text-xs text-[var(--text)] shadow-xl backdrop-blur md:flex">
             <MapPin size={14} className="text-[var(--amber)]" />

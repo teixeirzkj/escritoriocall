@@ -17,11 +17,13 @@ interface Props {
   people: ParticipantRow[];
   onClose: () => void;
   onFocusChange: (focused: boolean) => void;
+  /** Convidados não têm conversas privadas (sem a aba "Privadas"). */
+  allowDm?: boolean;
 }
 
 const timeFmt = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
-export function ChatPanel({ myId, chat, thread, onThread, meetingRoom, people, onClose, onFocusChange }: Props) {
+export function ChatPanel({ myId, chat, thread, onThread, meetingRoom, people, onClose, onFocusChange, allowDm = true }: Props) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [dmPicker, setDmPicker] = useState(false);
@@ -93,9 +95,11 @@ export function ChatPanel({ myId, chat, thread, onThread, meetingRoom, people, o
         >
           {meetingRoom ? meetingRoom.name : "Sala"}
         </TabBtn>
-        <TabBtn active={tab === "dm"} onClick={() => setDmPicker(true)} badge={dmUnread}>
-          Privadas
-        </TabBtn>
+        {allowDm && (
+          <TabBtn active={tab === "dm"} onClick={() => setDmPicker(true)} badge={dmUnread}>
+            Privadas
+          </TabBtn>
+        )}
       </nav>
 
       {dmPicker ? (

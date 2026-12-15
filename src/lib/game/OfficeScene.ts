@@ -649,7 +649,7 @@ export class OfficeScene extends Phaser.Scene {
     this.animate(this.me, dir, actuallyMoving);
 
     // Nome/avatar/mic do jogador local podem mudar pela UI.
-    this.refreshAvatar(this.me, withBadge(L.name, L.badge), L.avatar);
+    this.refreshAvatar(this.me, withBadge(L.name, L.badge, L.guest), L.avatar);
     this.updateHeld(this.me, L.item);
     if (this.me.micOn !== L.mic || this.me.speaking !== L.speaking) {
       this.me.micOn = L.mic;
@@ -695,7 +695,7 @@ export class OfficeScene extends Phaser.Scene {
         a = this.createAvatar(r.name, r.avatar, r.tx, r.ty, false);
         this.others.set(r.id, a);
       }
-      this.refreshAvatar(a, withBadge(r.name, r.badge), r.avatar);
+      this.refreshAvatar(a, withBadge(r.name, r.badge, r.guest), r.avatar);
       this.updateHeld(a, r.item);
       // Esconde-esconde: quem já foi pego some para quem ainda está jogando.
       const ghost = Boolean(this.bridge.hide?.hidden.has(r.id));
@@ -1097,8 +1097,10 @@ function findProbe(canvas: HTMLCanvasElement): { x: number; y: number } | null {
   return null;
 }
 
-function withBadge(name: string, badge: string) {
-  return badge ? `${badge} ${name}` : name;
+function withBadge(name: string, badge: string, guest = false) {
+  const base = badge ? `${badge} ${name}` : name;
+  // Selo de visitante: aparece junto ao nome no mapa.
+  return guest ? `👋 ${base} · Convidado` : base;
 }
 
 function isPanGesture(p: Phaser.Input.Pointer): boolean {

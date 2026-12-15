@@ -51,6 +51,8 @@ interface Options {
   myId: string;
   maxOnline: number;
   bridge: GameBridge;
+  /** Convidado: token sem DM nem canal de controle (esses canais não são assinados). */
+  guest?: boolean;
   /** Estado de presença inicial/atual do jogador local. */
   initialPresence: PresenceData;
   onChat: (scope: ChatScope, msg: ChatMessage) => void;
@@ -96,6 +98,7 @@ const PRESENCE_POS_DEBOUNCE_MS = 1200;
 
 export function useOfficeRealtime(opts: Options) {
   const { officeId, myId, maxOnline, bridge } = opts;
+  const guest = Boolean(opts.guest);
   const [state, setState] = useState<RealtimeState>("connecting");
   const [roster, setRoster] = useState<RosterEntry[]>([]);
 
@@ -133,6 +136,7 @@ export function useOfficeRealtime(opts: Options) {
         mic: Boolean(data.mic),
         inMeeting: Boolean(data.roomId),
         badge: badgeOf(data),
+        guest: Boolean(data.guest),
         item: typeof data.item === "string" && data.item ? data.item.slice(0, 8) : null,
       });
       const stale = !existing || Date.now() - existing.updatedAt > 1500;
@@ -284,10 +288,13 @@ export function useOfficeRealtime(opts: Options) {
 
         const chat = client.channels.get(ch.chat(officeId));
         await chat.subscribe("message", (m) => cbRef.current.onChat("office", m.data as ChatMessage));
-        const dm = client.channels.get(ch.dm(officeId, myId));
-        await dm.subscribe("message", (m) => cbRef.current.onChat("dm", m.data as ChatMessage));
-        await dm.subscribe("ring", (m) => cbRef.current.onRing?.(m.data as RingMsg));
-        await dm.subscribe("knock-answer", (m) => cbRef.current.onKnockAnswer?.(m.data as KnockAnswerMsg));
+        // Convidado não tem caixa de DM (sem capability): pula a assinatura.
+        if (!guest) {
+          const dm = client.channels.get(ch.dm(officeId, myId));
+          await dm.subscribe("message", (m) => cbRef.current.onChat("dm", m.data as ChatMessage));
+          await dm.subscribe("ring", (m) => cbRef.current.onRing?.(m.data as RingMsg));
+          await dm.subscribe("knock-answer", (m) => cbRef.current.onKnockAnswer?.(m.data as KnockAnswerMsg));
+        }
         await channel.subscribe("jump", (m) => {
           if (m.clientId && m.clientId !== myId) cbRef.current.onJump?.(m.clientId);
         });
@@ -309,16 +316,19 @@ export function useOfficeRealtime(opts: Options) {
           const d = m.data as ReactionMsg;
           if (m.clientId && m.clientId !== myId && d && typeof d.e === "string") cbRef.current.onReaction?.(m.clientId, d);
         });
-        const control = client.channels.get(ch.control(officeId));
-        await control.subscribe((m) => {
-          const data = m.data as ControlMsg;
-          if (data?.type === "kick" && data.userId === myId) {
-            finalStateRef.current = "kicked";
-            setState("kicked");
-            client.close();
-          }
-          cbRef.current.onControl(data);
-        });
+        // Convidado não assina o canal de controle (sem capability).
+        if (!guest) {
+          const control = client.channels.get(ch.control(officeId));
+          await control.subscribe((m) => {
+            const data = m.data as ControlMsg;
+            if (data?.type === "kick" && data.userId === myId) {
+              finalStateRef.current = "kicked";
+              setState("kicked");
+              client.close();
+            }
+            cbRef.current.onControl(data);
+          });
+        }
       } catch (e) {
         if (!disposed && !finalStateRef.current) {
           console.warn("[realtime]", e);
@@ -373,7 +383,7 @@ export function useOfficeRealtime(opts: Options) {
       rosterMap.clear();
       for (const id of Array.from(bridge.remotes.keys())) bridge.removeRemote(id);
     };
-  }, [officeId, myId, maxOnline, bridge, applyMember, publishRoster]);
+  }, [officeId, myId, maxOnline, bridge, applyMember, publishRoster, guest]);
 
   /** Chamado pela cena a cada movimento local (o envio é limitado pelo timer). */
   const reportMove = useCallback(
