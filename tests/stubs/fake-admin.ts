@@ -22,9 +22,12 @@ const TABLES: Record<string, TableConfig> = {
   profiles: { pk: ["id"] },
   academy_jti: { pk: ["jti"] },
   academy_events: { pk: ["id"] },
+  office_guest_links: { pk: ["id"], autoId: true },
+  office_guests: { pk: ["id"], autoId: true },
+  office_credentials: { pk: ["office_id"] },
 };
 
-type Filter = { kind: "eq" | "neq" | "lt" | "in"; col: string; val: unknown };
+type Filter = { kind: "eq" | "neq" | "lt" | "gte" | "lte" | "in" | "is"; col: string; val: unknown };
 
 interface Store {
   tables: Record<string, Row[]>;
@@ -36,6 +39,8 @@ class Query {
   private op: "select" | "insert" | "update" | "delete" = "select";
   private payload: Row | Row[] = {};
   private wantSingle: "none" | "maybe" | "single" = "none";
+  private orderBy: { col: string; ascending: boolean } | null = null;
+  private limitN: number | null = null;
 
   constructor(private store: Store, private table: string) {}
 
@@ -58,8 +63,28 @@ class Query {
     this.filters.push({ kind: "lt", col, val });
     return this;
   }
+  gte(col: string, val: unknown) {
+    this.filters.push({ kind: "gte", col, val });
+    return this;
+  }
+  lte(col: string, val: unknown) {
+    this.filters.push({ kind: "lte", col, val });
+    return this;
+  }
+  is(col: string, val: unknown) {
+    this.filters.push({ kind: "is", col, val });
+    return this;
+  }
   in(col: string, val: unknown[]) {
     this.filters.push({ kind: "in", col, val });
+    return this;
+  }
+  order(col: string, opts?: { ascending?: boolean }) {
+    this.orderBy = { col, ascending: opts?.ascending !== false };
+    return this;
+  }
+  limit(n: number) {
+    this.limitN = n;
     return this;
   }
   insert(data: Row | Row[]) {
@@ -96,6 +121,9 @@ class Query {
       if (f.kind === "eq") return r[f.col] === f.val;
       if (f.kind === "neq") return r[f.col] !== f.val;
       if (f.kind === "lt") return (r[f.col] as string) < (f.val as string);
+      if (f.kind === "gte") return (r[f.col] as string) >= (f.val as string);
+      if (f.kind === "lte") return (r[f.col] as string) <= (f.val as string);
+      if (f.kind === "is") return f.val === null ? r[f.col] == null : r[f.col] === f.val;
       if (f.kind === "in") return (f.val as unknown[]).includes(r[f.col]);
       return true;
     });
@@ -133,7 +161,18 @@ class Query {
       return { data: inserted, error: null };
     }
     if (this.op === "update") {
-      for (const r of this.rows()) if (this.match(r)) Object.assign(r, this.payload);
+      const changed: Row[] = [];
+      for (const r of this.rows())
+        if (this.match(r)) {
+          Object.assign(r, this.payload);
+          changed.push(r);
+        }
+      // update(...).select().maybeSingle()/single() devolve as linhas alteradas.
+      if (this.wantSingle === "maybe") return { data: changed[0] ?? null, error: null };
+      if (this.wantSingle === "single") {
+        if (!changed.length) return { data: null, error: { code: "PGRST116", message: "no rows" } };
+        return { data: changed[0], error: null };
+      }
       return { data: null, error: null };
     }
     if (this.op === "delete") {
@@ -142,7 +181,17 @@ class Query {
       return { data: null, error: null };
     }
     // select
-    const found = this.rows().filter((r) => this.match(r));
+    let found = this.rows().filter((r) => this.match(r));
+    if (this.orderBy) {
+      const { col, ascending } = this.orderBy;
+      found = [...found].sort((a, b) => {
+        const av = a[col] as string;
+        const bv = b[col] as string;
+        const c = av < bv ? -1 : av > bv ? 1 : 0;
+        return ascending ? c : -c;
+      });
+    }
+    if (this.limitN != null) found = found.slice(0, this.limitN);
     if (this.wantSingle === "maybe") return { data: found[0] ?? null, error: null };
     if (this.wantSingle === "single") {
       if (!found.length) return { data: null, error: { code: "PGRST116", message: "no rows" } };

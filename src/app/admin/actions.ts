@@ -24,6 +24,7 @@ import { deskCountFor, layoutOptionsSchema, parseLayout } from "@/lib/office-lay
 import { clearUsageCache, planLimitsSchema } from "@/lib/plan";
 import { rateLimit } from "@/lib/rate-limit";
 import { seatLimitReached } from "@/lib/seats";
+import { cancelGuestLink } from "@/lib/guest/guests";
 import { publishServer } from "@/lib/realtime/ably-server";
 import { ch, lk, type ControlMsg } from "@/lib/realtime/channels";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -377,6 +378,20 @@ export async function kickOnline(_prev: ActionResult, fd: FormData): Promise<Act
     await dropMedia(officeId, userId, (rooms ?? []).map((r) => r.id as string));
     revalidatePath(`/admin/escritorios/${officeId}`);
     return { ok: true, message: "Sessão encerrada." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Cancela um link de convidado da sede (gestor/admin). Para novos pedidos e derruba quem entrou por ele. */
+export async function cancelGuestLinkAction(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    const linkId = z.uuid().parse(fd.get("linkId"));
+    await assertOfficeManager(officeId);
+    await cancelGuestLink(supabaseAdmin(), linkId, officeId);
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return { ok: true, message: "Link cancelado." };
   } catch (e) {
     return fail(e);
   }

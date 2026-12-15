@@ -1,0 +1,21 @@
+Nova função no Escritório Virtual: LINK DE CONVIDADO (estilo Google Meet). Repositório: C:\Users\Riquelme\hub\escritorio-sedes, branch feat/academy-connect (= produção). Leia AGENTS.md, docs/sedes.md, docs/academy-connect-escritorio.md, src/lib/office-access.ts, src/lib/office-credentials.ts, src/lib/realtime/*, src/app/api/ably/token, src/app/api/livekit/token, src/app/api/rtc, src/lib/invite.ts e o fluxo de entrada no escritório (src/app/escritorio/...). O projeto roda no Cloudflare Workers (OpenNext) com Supabase.
+
+OBJETIVO: um membro da sede gera um link para alguém de fora (ex.: cliente numa venda). O cliente abre o link, informa só o nome, espera aprovação e entra no escritório como CONVIDADO temporário. Quando sai (fecha a aba, clica em sair ou o link vence), o acesso dele acaba.
+
+DECISÕES DO DONO
+1. Quem gera: QUALQUER membro da sede (dentro do escritório, botão "Convidar visitante" → copia o link; mostra a validade). O link é da sede e pode indicar a sala onde a pessoa está (para a aprovação e para o convidado aparecer perto dela).
+2. Aprovação: o convidado fica numa SALA DE ESPERA ("Aguardando alguém liberar sua entrada…"). Quem está na mesma sala que o link indica (e quem gerou o link, esteja onde estiver no escritório) recebe um aviso em tempo real "Fulano (convidado) quer entrar" com Aceitar/Recusar. Ninguém responde em 5 min → "Ninguém liberou sua entrada. Tente de novo." Recusado → mensagem neutra.
+3. Validade: o link vale ATÉ 24 HORAS a partir da criação. Pode ser usado por várias pessoas (cada uma pede aprovação). Quem gerou (e o gestor/admin) pode cancelar o link antes.
+4. O convidado vê O ESCRITÓRIO INTEIRO como visitante: aparece no mapa com o nome e um selo "Convidado", anda, entra nas salas abertas, usa áudio/vídeo/tela por proximidade e nas salas, e o chat da sala/geral. NÃO vê: mensagens diretas de outros, lista de membros com e-mails, admin, configurações, uso/custos, chaves, convites, histórico de chat anterior à entrada dele. Não entra em salas trancadas/privadas.
+5. Sem conta: o convidado NÃO cria conta nem perfil permanente. Sessão temporária própria (ex.: tabela office_guests com id, office_id, nome, link_id, status pending/approved/denied/left, approved_by, expires_at; cookie assinado httpOnly com o id do convidado). Não use o Supabase Auth para o convidado (ou, se usar anônimo, documente e limpe ao sair).
+6. Saída: botão "Sair" encerra na hora; fechar a aba encerra pelo fim da presença (Ably) + expiração curta; o link vencido derruba quem ainda estiver dentro. Depois de sair, o mesmo navegador precisa pedir aprovação de novo.
+7. Limites: convidados NÃO contam no limite de pessoas da sede (max_members), mas contam no limite de pessoas online (max_online). Máximo de 10 convidados simultâneos por sede.
+8. Chaves: tudo usa as chaves DA SEDE (Ably e Cloudflare/LiveKit), nunca as globais. Sede não ativada ou suspensa → convidado vê "Este escritório não está disponível no momento."
+9. Tokens do convidado: Ably com capability mínima (presença e canais públicos da sede e das salas que ele pode entrar; sem DMs nem canal de controle de admin); mídia só nas salas permitidas. Tudo conferido no servidor pelo cookie do convidado + status approved + não vencido.
+10. Registro: guardar no banco quem gerou, quem aprovou, horário de entrada/saída (para o gestor ver depois numa lista simples "Convidados de hoje" na tela da sede). Sem gravar conteúdo.
+
+BANCO: migração aditiva nova em supabase/migrations (RLS ligada; só service role) + reversão em docs/. NÃO aplicar em produção. Não rodar nada contra o Supabase de produção.
+
+TESTES (vitest): link vencido/cancelado; pedido → aprovado → tokens com capability limitada; recusado; sem resposta 5 min; convidado não acessa DM/admin/sala trancada; convidado não conta em max_members, conta em max_online; limite de 10 convidados; sair encerra; sede sem chave → indisponível. `npm run check` passando. Conferir build: `npx next build` (Turbopack). NÃO rode deploy. Se puder, `npx opennextjs-cloudflare build` também (o node_modules/@opennextjs/aws tem ajuste local para EPERM; não reinstale tudo).
+
+ENTREGA: docs/convidados.md (como usar, telas, segurança, migração para eu aplicar). Commits por etapa, tag checkpoint/convidados. Sem push, sem deploy. Termine com resumo curto e FIM-CONVIDADOS.

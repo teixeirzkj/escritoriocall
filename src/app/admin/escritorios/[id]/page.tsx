@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import {
   addOfficeUser,
   addRoomMember,
+  cancelGuestLinkAction,
   deleteOffice,
   deleteRoom,
   kickOnline,
@@ -25,6 +26,7 @@ import { Labeled, OfficeFields } from "@/components/admin/OfficeFields";
 import { OfficeUsage } from "@/components/admin/OfficeUsage";
 import { ThemePicker } from "@/components/admin/ThemePicker";
 import { isOfficeManager, requireUser } from "@/lib/auth";
+import { listActiveGuestLinks, listTodayGuests } from "@/lib/guest/guests";
 import { buildMap, CLASSIC_MEETING_ZONES, DEFAULT_LAYOUT, MAX_DESKS, MAX_ROOM_SEATS, MAX_ROOMS, MIN_DESKS } from "@/lib/game/map";
 import { officeActivation, officeCredentialsStatus } from "@/lib/office-credentials";
 import { layoutSpecFor, parseLayout } from "@/lib/office-layout";
@@ -105,6 +107,17 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     }
   }
   const roomName = (rid: string | null) => (rid ? rooms.find((r) => r.id === rid)?.name ?? "Reunião" : null);
+
+  // Convidados (visitantes): log do dia + links ainda válidos (para cancelar).
+  const [guestLog, guestLinks] = await Promise.all([listTodayGuests(admin, id), listActiveGuestLinks(admin, id)]);
+  const guestStatusLabel: Record<string, string> = {
+    pending: "Aguardando",
+    approved: "Entrou",
+    denied: "Recusado",
+    left: "Saiu",
+  };
+  const timeFmt = (iso: string | null) =>
+    iso ? new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : "—";
 
   return (
     <div className="space-y-8">
@@ -460,6 +473,72 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      {/* Convidados (visitantes) */}
+      <section className="card p-5">
+        <h2 className="mb-1 font-semibold text-white">Convidados de hoje</h2>
+        <p className="mb-4 text-xs text-[var(--muted)]">
+          Visitantes externos (link de convidado) das últimas 24 h. Convidados não ocupam vaga de usuário da sede.
+        </p>
+
+        {guestLinks.length > 0 && (
+          <div className="mb-5 rounded-xl border border-dashed border-white/15 p-4">
+            <h3 className="mb-2 text-sm font-semibold text-white">Links ativos</h3>
+            <ul className="divide-y divide-white/5">
+              {guestLinks.map((l) => (
+                <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="text-white">
+                    {l.roomName ? `Sala ${l.roomName}` : "Escritório"}
+                    <span className="ml-2 text-xs text-[var(--muted)]">
+                      por {l.createdByName ?? "alguém"} · vence {timeFmt(l.expires_at)}
+                    </span>
+                  </span>
+                  <ActionButton
+                    action={cancelGuestLinkAction}
+                    fields={{ officeId: id, linkId: l.id }}
+                    label="Cancelar link"
+                    confirm="Cancelar este link? Quem entrou por ele é desconectado e ninguém mais poderá usá-lo."
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {guestLog.length === 0 ? (
+          <p className="text-sm text-[var(--muted)]">Nenhum convidado nas últimas 24 h.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-[var(--muted)]">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">Convidado</th>
+                  <th className="py-2 pr-3 font-medium">Situação</th>
+                  <th className="py-2 pr-3 font-medium">Convidou</th>
+                  <th className="py-2 pr-3 font-medium">Liberou</th>
+                  <th className="py-2 pr-3 font-medium">Entrada</th>
+                  <th className="py-2 font-medium">Saída</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {guestLog.map((g) => (
+                  <tr key={g.id}>
+                    <td className="py-2.5 pr-3 text-white">
+                      {g.name}
+                      {g.roomName && <span className="ml-2 text-xs text-[var(--muted)]">· {g.roomName}</span>}
+                    </td>
+                    <td className="py-2.5 pr-3 text-[var(--muted)]">{guestStatusLabel[g.status] ?? g.status}</td>
+                    <td className="py-2.5 pr-3 text-[var(--muted)]">{g.createdByName ?? "—"}</td>
+                    <td className="py-2.5 pr-3 text-[var(--muted)]">{g.approvedByName ?? "—"}</td>
+                    <td className="py-2.5 pr-3 text-[var(--muted)]">{timeFmt(g.entered_at)}</td>
+                    <td className="py-2.5 text-[var(--muted)]">{timeFmt(g.left_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
