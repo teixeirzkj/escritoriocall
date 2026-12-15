@@ -11,10 +11,13 @@ import { ablyRestFor } from "@/lib/realtime/ably-server";
 
 export type VerifyResult = { ok: boolean; error?: string };
 
-/** Ably: pede 1 item de estatística (autentica a chave). */
+/**
+ * Ably: pede um token ao Ably com a chave (autentica sem exigir a permissão de
+ * estatísticas, que a chave do Escritório não precisa ter).
+ */
 export async function verifyAbly(apiKey: string): Promise<VerifyResult> {
   try {
-    await ablyRestFor(apiKey).stats({ limit: 1 });
+    await ablyRestFor(apiKey).auth.requestToken({ ttl: 60_000 });
     return { ok: true };
   } catch (e) {
     return { ok: false, error: msg(e) };
@@ -42,6 +45,12 @@ export async function verifyCloudflare(cfg: CloudflareCreds): Promise<VerifyResu
 }
 
 function msg(e: unknown): string {
-  const m = e instanceof Error ? e.message : String(e);
+  let m: string;
+  if (e instanceof Error) m = e.message;
+  else if (e && typeof e === "object") {
+    const o = e as { message?: unknown; code?: unknown; statusCode?: unknown };
+    m = typeof o.message === "string" ? o.message : JSON.stringify(e);
+    if (o.code) m += ` (código ${String(o.code)})`;
+  } else m = String(e);
   return m.slice(0, 160);
 }
