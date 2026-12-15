@@ -11,6 +11,12 @@ export interface Profile {
   avatar_config: AvatarConfig | null;
   photo_url: string | null;
   role: AppRole;
+  /** Id da pessoa na Comunidade (Academy Connect). null = entrou por conta/convite. */
+  academy_sub: string | null;
+  /** Slug do adicional da Comunidade usado no último acesso (para a conferência). */
+  academy_feature: string | null;
+  /** Última conferência de acesso na Comunidade (janela de 24 h). */
+  academy_checked_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -40,6 +46,10 @@ export interface Office {
   max_members: number | null;
   /** Jogos em grupo (Gartic, Stop, Esconde-esconde) ligados. */
   party_games?: boolean;
+  /** Empresa da Comunidade vinculada a esta sede (Academy Connect), ou null. */
+  academy_company_id?: string | null;
+  /** Acesso da sede suspenso pela Comunidade (webhook access.revoked). */
+  academy_suspended?: boolean;
   created_by: string | null;
   created_at: string;
   updated_at: string;
