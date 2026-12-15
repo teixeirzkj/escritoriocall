@@ -51,6 +51,22 @@ export function serverSupabaseSecret(): string {
   return v;
 }
 
+/** Segredo do servidor que cifra as chaves das sedes (AES-256-GCM). */
+export function serverOfficeKeysSecret(): string {
+  const v = process.env.OFFICE_KEYS_ENCRYPTION_KEY;
+  if (!v || v.length < 16) throw new MissingEnvError(["OFFICE_KEYS_ENCRYPTION_KEY"]);
+  return v;
+}
+
+/**
+ * Deixar as sedes SEM chave própria caírem nas chaves globais (env).
+ * SÓ para teste local: NÃO ligue em produção. Em produção, cada sede usa as
+ * chaves cadastradas no admin; sem elas, a sede não funciona ("não ativada").
+ */
+export function allowGlobalKeysFallback(): boolean {
+  return process.env.OFFICE_KEYS_FALLBACK_GLOBAL === "1";
+}
+
 export function serverAbly(): { apiKey: string } {
   return { apiKey: required(["ABLY_API_KEY"]).ABLY_API_KEY };
 }
@@ -92,14 +108,19 @@ export function mediaProvider(officeSlug?: string): MediaProvider {
   return "cloudflare";
 }
 
-/** Segredo do servidor para assinar passes (sala trancada, sessões de mídia). */
+/**
+ * Segredo do servidor para assinar passes internos (sala trancada, sessões de
+ * mídia). É HMAC só do servidor conferindo os próprios passes — por isso usa um
+ * segredo GLOBAL e estável, não as chaves da sede (que agora variam por sede).
+ */
 export function serverSigningSecret(): string {
   const v =
+    process.env.OFFICE_KEYS_ENCRYPTION_KEY ??
     process.env.CF_REALTIME_APP_SECRET ??
     process.env.LIVEKIT_API_SECRET ??
     process.env.SUPABASE_SECRET_KEY ??
     process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!v) throw new MissingEnvError(["CF_REALTIME_APP_SECRET"]);
+  if (!v) throw new MissingEnvError(["OFFICE_KEYS_ENCRYPTION_KEY"]);
   return v;
 }
 
@@ -114,5 +135,7 @@ export function integrationStatus() {
     ),
     cloudflare: isCloudflareRealtimeConfigured(),
     cloudflareTurn: Boolean(process.env.CF_TURN_KEY_ID && process.env.CF_TURN_KEY_TOKEN),
+    officeKeys: Boolean(process.env.OFFICE_KEYS_ENCRYPTION_KEY),
+    globalFallback: allowGlobalKeysFallback(),
   };
 }
