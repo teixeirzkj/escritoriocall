@@ -1,6 +1,6 @@
 import "server-only";
 import { HttpError } from "@/lib/auth";
-import { decryptSecret } from "@/lib/crypto/office-keys";
+import { decryptSecret, encryptSecret } from "@/lib/crypto/office-keys";
 import { allowGlobalKeysFallback, type MediaProvider } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -53,14 +53,58 @@ interface CredsRow {
   livekit_api_secret_cipher: string | null;
 }
 
+const ROW_COLUMNS =
+  "media_provider, ably_key_cipher, cf_app_id, cf_app_secret_cipher, cf_turn_key_id, cf_turn_token_cipher, livekit_url, livekit_api_key, livekit_api_secret_cipher";
+
 async function loadRow(officeId: string): Promise<CredsRow | null> {
-  const { data } = await supabaseAdmin()
+  const { data } = await supabaseAdmin().from("office_credentials").select(ROW_COLUMNS).eq("office_id", officeId).maybeSingle();
+  if (data) return data as CredsRow;
+  return seedLegacyOffice(officeId);
+}
+
+/**
+ * Sedes que já existiam antes das SEDES (decisão do dono, docs/decisao-chaves-iniciais.md):
+ * continuam com as chaves que a plataforma já usava. LEGACY_OFFICE_IDS (secret do Worker,
+ * ids separados por vírgula) lista essas sedes; na primeira leitura sem linha, as chaves
+ * globais atuais são cifradas e gravadas como chaves da sede. Sedes novas não estão na
+ * lista e nunca recebem as chaves globais.
+ */
+async function seedLegacyOffice(officeId: string): Promise<CredsRow | null> {
+  const legacy = (process.env.LEGACY_OFFICE_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!legacy.includes(officeId)) return null;
+  const ably = process.env.ABLY_API_KEY;
+  if (!ably) return null;
+  const last4 = (v: string) => v.slice(-4);
+  let media: Record<string, string | null> | null = null;
+  const cfId = process.env.CF_REALTIME_APP_ID;
+  const cfSecret = process.env.CF_REALTIME_APP_SECRET;
+  const turnToken = process.env.CF_TURN_KEY_TOKEN || null;
+  if (cfId && cfSecret) {
+    media = {
+      media_provider: "cloudflare",
+      cf_app_id: cfId,
+      cf_app_secret_cipher: encryptSecret(cfSecret),
+      cf_app_secret_last4: last4(cfSecret),
+      cf_turn_key_id: process.env.CF_TURN_KEY_ID || null,
+      cf_turn_token_cipher: turnToken ? encryptSecret(turnToken) : null,
+      cf_turn_token_last4: turnToken ? last4(turnToken) : null,
+    };
+  } else if (process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET) {
+    media = {
+      media_provider: "livekit",
+      livekit_url: process.env.LIVEKIT_URL,
+      livekit_api_key: process.env.LIVEKIT_API_KEY,
+      livekit_api_secret_cipher: encryptSecret(process.env.LIVEKIT_API_SECRET),
+      livekit_api_secret_last4: last4(process.env.LIVEKIT_API_SECRET),
+    };
+  }
+  if (!media) return null;
+  const sb = supabaseAdmin();
+  // ignoreDuplicates: duas leituras ao mesmo tempo não sobrescrevem nada.
+  await sb
     .from("office_credentials")
-    .select(
-      "media_provider, ably_key_cipher, cf_app_id, cf_app_secret_cipher, cf_turn_key_id, cf_turn_token_cipher, livekit_url, livekit_api_key, livekit_api_secret_cipher",
-    )
-    .eq("office_id", officeId)
-    .maybeSingle();
+    .upsert({ office_id: officeId, ably_key_cipher: encryptSecret(ably), ably_key_last4: last4(ably), ...media }, { onConflict: "office_id", ignoreDuplicates: true });
+  const { data } = await sb.from("office_credentials").select(ROW_COLUMNS).eq("office_id", officeId).maybeSingle();
   return (data as CredsRow | null) ?? null;
 }
 
