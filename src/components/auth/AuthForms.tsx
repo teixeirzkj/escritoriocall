@@ -47,7 +47,7 @@ function translate(msg: string): string {
   return msg;
 }
 
-export function LoginForm({ next, notice }: { next: string; notice?: string }) {
+export function LoginForm({ next, notice }: { next: string; notice?: React.ReactNode }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -86,76 +86,6 @@ export function LoginForm({ next, notice }: { next: string; notice?: string }) {
       <button type="submit" disabled={busy} className="btn-primary h-11 w-full">{busy ? "Entrando…" : "Entrar"}</button>
       <p className="text-center text-sm text-[var(--muted)]">
         Não tem conta? O acesso é liberado pelo administrador(a) da sua empresa.
-      </p>
-    </form>
-  );
-}
-
-export function SignupForm({ next }: { next: string }) {
-  const router = useRouter();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  if (sent) {
-    return (
-      <div className="space-y-4 text-center">
-        <h1 className="font-pixel text-2xl text-white">Confira seu e-mail</h1>
-        <p className="text-sm text-[var(--muted)]">
-          Enviamos um link de confirmação para <strong className="text-white">{email}</strong>. Depois de confirmar, você
-          monta seu personagem e entra no escritório.
-        </p>
-        <Link href="/entrar" className="btn-ghost h-11 w-full">Ir para o login</Link>
-      </div>
-    );
-  }
-
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const display = name.trim();
-        if (display.length < 2 || display.length > 32) return setError("O nome deve ter entre 2 e 32 caracteres.");
-        if (password.length < 8) return setError("A senha precisa ter pelo menos 8 caracteres.");
-        const { sb, error: cfg } = client();
-        if (!sb) return setError(cfg);
-        setBusy(true);
-        setError(null);
-        const personagem = `/personagem?next=${encodeURIComponent(next)}`;
-        const { data, error } = await sb.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: { display_name: display },
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(personagem)}`,
-          },
-        });
-        setBusy(false);
-        if (error) return setError(translate(error.message));
-        if (data.session) {
-          router.replace(personagem);
-          router.refresh();
-        } else {
-          setSent(true);
-        }
-      }}
-    >
-      <div>
-        <h1 className="font-pixel text-2xl text-white">Crie sua conta</h1>
-        <p className="mt-1 text-sm text-[var(--muted)]">Em seguida você monta seu personagem.</p>
-      </div>
-      {error && <Alert tone="error">{error}</Alert>}
-      <Field label="Nome" autoComplete="name" required minLength={2} maxLength={32} value={name} onChange={(e) => setName(e.target.value)} />
-      <Field label="E-mail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-      <Field label="Senha" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
-      <p className="-mt-2 text-xs text-[var(--muted)]">Mínimo de 8 caracteres.</p>
-      <button type="submit" disabled={busy} className="btn-primary h-11 w-full">{busy ? "Criando…" : "Criar conta"}</button>
-      <p className="text-center text-sm text-[var(--muted)]">
-        Já tem conta? <Link href={`/entrar${next !== "/escritorio" ? `?next=${encodeURIComponent(next)}` : ""}`} className="text-[var(--amber)] hover:underline">Entrar</Link>
       </p>
     </form>
   );

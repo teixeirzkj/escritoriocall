@@ -186,6 +186,28 @@ export async function deleteOffice(_prev: ActionResult, fd: FormData): Promise<A
   redirect(isAdmin ? "/admin/escritorios" : "/escritorio");
 }
 
+/**
+ * Vincula (ou desvincula) a sede a uma empresa da Comunidade (Academy Connect).
+ * Só o admin da plataforma. É o "ID da empresa na Comunidade" da sede.
+ */
+export async function setOfficeAcademyCompany(_prev: ActionResult, fd: FormData): Promise<ActionResult> {
+  try {
+    const officeId = z.uuid().parse(fd.get("officeId"));
+    await assertAdmin();
+    const value = z.string().trim().max(200).parse(fd.get("academy_company_id") ?? "");
+    const companyId = value || null;
+    const { error } = await supabaseAdmin().from("offices").update({ academy_company_id: companyId }).eq("id", officeId);
+    if (error) {
+      if (error.code === "23505") throw new HttpError(400, "Essa empresa da Comunidade já está vinculada a outra sede.");
+      throw error;
+    }
+    revalidatePath(`/admin/escritorios/${officeId}`);
+    return { ok: true, message: companyId ? "Empresa da Comunidade vinculada a esta sede." : "Vínculo com a Comunidade removido." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Salas
 // ---------------------------------------------------------------------------

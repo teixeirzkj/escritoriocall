@@ -14,6 +14,7 @@ import {
   saveLayout,
   saveRoom,
   setMemberRole,
+  setOfficeAcademyCompany,
   updateOffice,
 } from "@/app/admin/actions";
 import { ActionButton, ActionForm } from "@/components/admin/ActionForm";
@@ -482,6 +483,29 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           )}
         </ActionForm>
       </section>
+
+      {/* Comunidade (Academy Connect) — só a plataforma */}
+      {isAdmin && (
+        <section className="card p-5">
+          <h2 className="mb-1 font-semibold text-white">Comunidade (Academy Connect)</h2>
+          <p className="mb-4 text-sm text-[var(--muted)]">
+            Vincule esta sede à empresa (grupo) da Comunidade. Quem comprar o adicional e entrar por lá cai nesta sede já
+            logado. Deixe em branco para desvincular. O ID vem do cadastro do adicional na Comunidade (Gestor Max).
+          </p>
+          <ActionForm action={setOfficeAcademyCompany} submitLabel="Salvar vínculo" className="space-y-3">
+            <input type="hidden" name="officeId" value={id} />
+            <Labeled label="ID da empresa na Comunidade" hint="Texto exato do id do grupo na Comunidade.">
+              <input
+                name="academy_company_id"
+                maxLength={200}
+                defaultValue={office.academy_company_id ?? ""}
+                placeholder="ex.: 8f3c… (id do grupo)"
+                className="input h-10 text-sm"
+              />
+            </Labeled>
+          </ActionForm>
+        </section>
+      )}
 
       {isAdmin && (
         <section className="card border-[var(--coral)]/30 p-5">

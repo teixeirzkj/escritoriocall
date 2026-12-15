@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { acceptInvite } from "@/app/escritorio/actions";
+import { communityUrl } from "@/lib/academy/config";
 import { ActionForm } from "@/components/admin/ActionForm";
 import { Logo } from "@/components/Logo";
 import { getProfile, getSessionUser } from "@/lib/auth";
@@ -74,7 +75,13 @@ export default async function Page({ params }: { params: Promise<{ code: string 
                     <Link href={`/entrar?next=${encodeURIComponent(here)}`} className="btn-primary h-11 w-full">
                       Entrar para aceitar
                     </Link>
-                    <p className="text-xs text-[var(--muted)]">Sem conta? Peça o acesso ao administrador(a) da sede.</p>
+                    <p className="text-xs text-[var(--muted)]">
+                      Sem conta? O acesso é criado pela Comunidade.{" "}
+                      <a href={communityUrl()} className="text-[var(--amber)] hover:underline">
+                        Abrir a Comunidade
+                      </a>
+                      .
+                    </p>
                   </div>
                 ) : member?.banned ? (
                   <p className="text-sm text-[#ffb4ad]">Seu acesso a esta sede foi removido por quem a administra.</p>

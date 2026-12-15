@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LoginForm } from "@/components/auth/AuthForms";
+import { communityUrl } from "@/lib/academy/config";
 import { safeNext } from "@/lib/safe-next";
 
 export const metadata: Metadata = { title: "Entrar" };
@@ -17,6 +18,18 @@ const ERRORS: Record<string, string> = {
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const notice = (sp.aviso && NOTICES[sp.aviso]) || (sp.erro && ERRORS[sp.erro]) || undefined;
+  // Cadastro público desligado: a conta do cliente é criada pela Comunidade.
+  const notice: React.ReactNode =
+    sp.aviso === "comunidade" ? (
+      <>
+        As contas são criadas pela Comunidade.{" "}
+        <a href={communityUrl()} className="font-medium underline">
+          Abrir a Comunidade
+        </a>
+        . Já tem conta? Entre abaixo.
+      </>
+    ) : (
+      (sp.aviso && NOTICES[sp.aviso]) || (sp.erro && ERRORS[sp.erro]) || undefined
+    );
   return <LoginForm next={safeNext(sp.next)} notice={notice} />;
 }
