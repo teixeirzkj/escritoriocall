@@ -123,7 +123,28 @@ a subárvore `workerd`, descartando `node`) a pacotes que **declaram** a condiç
 O `@ably/pubsub-server` **não declara** → o esbuild resolve o `.` pela condição `node` primeiro
 → cairia no **`dist/node.mjs`** (com `new Function` + `got`) → `EvalError` / quebra no Worker.
 
-### A correção: condição `workerd` via patch-package
+### Primeiro: impedir o Turbopack de embutir o build Node
+
+Há **duas** etapas de empacotamento. O `next build` (Turbopack) roda **antes** do opennext e,
+em `platform: node`, resolve `@ably/pubsub-server` pela condição `node` e **embute** o
+`dist/node.mjs` (com `got` + `new Function`) direto no chunk do servidor. Nesse caso o patch do
+opennext (abaixo) não adianta, porque o import já virou código embutido antes de o opennext
+rodar — e o Worker quebraria com `EvalError`.
+
+A correção é marcar os pacotes como **externos** no servidor, em `next.config.ts`:
+
+```ts
+serverExternalPackages: ["@ably/pubsub-server", "@ably/pubsub-core"],
+```
+
+Assim o Turbopack **não** embute o pacote: o import continua como especificador nu
+(`@ably/pubsub-server`), e o opennext é quem resolve e empacota — aí sim pela condição `workerd`.
+
+> Sintoma de que faltou isso: no bundle de `.open-next/server-functions/default/` aparece
+> `pubsub-server/dist/node` e `fetchSupported` **não** aparece. Com a correção é o contrário:
+> aparece `pubsub-server/dist/index` + `fetchSupported`, e `dist/node` some.
+
+### Depois: condição `workerd` via patch-package
 
 Adicionamos uma condição `workerd` ao `exports["."]` do `@ably/pubsub-server` apontando para o
 build fetch, persistida com **patch-package** (`patches/@ably+pubsub-server+3.4.0.patch`,
@@ -188,6 +209,18 @@ Ou seja, a troca é segura para os dois tipos de conta sem código condicional.
 - `src/lib/realtime/useOfficeRealtime.ts` — `createClient` + tipos de `@ably/pubsub-device`.
 - `src/app/api/ably/token/route.ts`, `src/lib/office-credentials-verify.ts`,
   `src/lib/plan.ts` — sem mudança de código (usam `ablyRestFor`); só herdam o novo cliente.
+- `next.config.ts` — `serverExternalPackages: ["@ably/pubsub-server", "@ably/pubsub-core"]`.
 - `package.json` — remove `ably`, adiciona `@ably/pubsub-server` e `@ably/pubsub-device`,
   `patch-package` (dev) + `postinstall`.
 - `patches/@ably+pubsub-server+3.4.0.patch` — condição `workerd`.
+
+## 7. Verificação
+
+- `scripts/ably-verify/verify.mjs` (não versionado): com a chave real
+  (`ABLY_API_KEY=<chave> node scripts/ably-verify/verify.mjs`) faz o round-trip completo —
+  `requestToken`, `createTokenRequest` (capability no formato da rota), `publish` em
+  `teste:verificacao-v3` e `presence.get` pelo servidor; e o device (`pubsub-device`)
+  conecta com o TokenRequest, entra na presença e recebe a mensagem.
+- Build Workers: `npx next build` + `npx opennextjs-cloudflare build` ok; `preview` + `curl`
+  em `/api/ably/token` → **401** (sem login), **sem** `EvalError`/`new Function`.
+- `npm run check` (typecheck + lint + 158 testes) verde, sem alterar mocks.
