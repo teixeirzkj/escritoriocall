@@ -19,6 +19,7 @@ import {
   updateOffice,
 } from "@/app/admin/actions";
 import { ActionButton, ActionForm } from "@/components/admin/ActionForm";
+import { DeleteOfficeForm } from "@/components/admin/DeleteOfficeForm";
 import { LayoutPreview } from "@/components/admin/LayoutPreview";
 import { LogoField } from "@/components/admin/LogoField";
 import { OfficeCredentials } from "@/components/admin/OfficeCredentials";
@@ -590,13 +591,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <section className="card border-[var(--coral)]/30 p-5">
           <h2 className="mb-1 font-semibold text-white">Zona de perigo</h2>
           <p className="mb-4 text-sm text-[var(--muted)]">Excluir apaga salas, equipe, agenda e todo o histórico de mensagens desta sede.</p>
-          <ActionButton
-            action={deleteOffice}
-            fields={{ officeId: id }}
-            label="Excluir sede"
-            className="btn-danger h-10 px-4 text-sm"
-            confirm={`Excluir definitivamente a sede "${office.name}"? Não dá para desfazer.`}
-          />
+          <DeleteOfficeForm action={deleteOffice} officeId={id} officeName={office.name} />
         </section>
       )}
     </div>

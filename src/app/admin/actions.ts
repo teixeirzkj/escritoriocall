@@ -176,6 +176,12 @@ export async function deleteOffice(_prev: ActionResult, fd: FormData): Promise<A
     const { user, supabase } = await assertUser();
     isAdmin = (await getProfile(supabase, user.id))?.role === "admin";
     if (!isAdmin) throw new HttpError(403, "Só a administração da plataforma exclui sedes.");
+    // Confirmação: o nome digitado tem que ser exatamente o nome da sede.
+    const { data: target, error: readError } = await supabaseAdmin().from("offices").select("name").eq("id", officeId).maybeSingle();
+    if (readError) throw readError;
+    if (!target) throw new HttpError(404, "Sede não encontrada.");
+    const typed = String(fd.get("confirmName") ?? "").trim();
+    if (typed !== String(target.name).trim()) throw new HttpError(400, "O nome digitado não confere com o nome da sede. Nada foi apagado.");
     await notify(officeId, { type: "office-updated" });
     const { error } = await supabaseAdmin().from("offices").delete().eq("id", officeId);
     if (error) throw error;
