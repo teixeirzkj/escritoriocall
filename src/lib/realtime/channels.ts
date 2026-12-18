@@ -3,7 +3,10 @@
 export const ch = {
   /** Presença + movimentação (clientes publicam). */
   office: (officeId: string) => `office:${officeId}`,
-  /** Chat geral do escritório (somente servidor publica). */
+  /**
+   * Chat geral do escritório (somente servidor publica). Também leva os avisos do
+   * mural (evento "mural": card criado/editado/apagado), que membros e convidados assinam.
+   */
   chat: (officeId: string) => `office:${officeId}:chat`,
   /** Chat de uma sala (somente servidor publica). */
   room: (officeId: string, roomId: string) => `office:${officeId}:room:${roomId}`,
