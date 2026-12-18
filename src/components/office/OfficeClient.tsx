@@ -322,7 +322,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
 
   // Mural da equipe (quadro na parede): bolinha de novidade, aviso e dica de proximidade.
   const mural = useMural({ officeId: office.id, meId: me.id, isGuest, bridge, toast, enabled: !meetingId });
-  const { openMural } = mural;
+  const { openMural, open: muralOpen } = mural;
 
   const rt = useOfficeRealtime({
     officeId: office.id,
@@ -1123,12 +1123,12 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement;
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
-      if (gameTable || itemDialog) return;
+      if (gameTable || itemDialog || muralOpen) return;
       if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) punchNearest();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [punchNearest, gameTable, itemDialog]);
+  }, [punchNearest, gameTable, itemDialog, muralOpen]);
 
   // Mãos levantadas na reunião atual (a minha + as da presença).
   const meetingHands = useMemo(() => {

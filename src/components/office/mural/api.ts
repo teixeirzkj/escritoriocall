@@ -16,7 +16,10 @@ export interface MuralApi {
 }
 
 /** Erro com a mensagem amigável que o servidor mandou. */
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
+const SAVE_FAIL = "Não foi possível salvar agora. Tente de novo.";
+const LOAD_FAIL = "Não foi possível carregar o mural. Tente de novo.";
+
+async function call<T>(url: string, init?: RequestInit, fallback = SAVE_FAIL): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { cache: "no-store", ...init });
@@ -27,7 +30,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     if (res.status === 429) throw new Error(j?.error ?? "Calma! Tente de novo em instantes.");
     if (res.status === 413) throw new Error("A imagem é grande demais. Tente outra foto.");
-    throw new Error(j?.error && j.error !== "Erro interno" ? j.error : "Não foi possível salvar agora. Tente de novo.");
+    throw new Error(j?.error && j.error !== "Erro interno" && res.status < 500 ? j.error : fallback);
   }
   return j as T;
 }
@@ -42,7 +45,7 @@ function body(data: unknown, image: Blob | null): RequestInit {
 
 export function httpMuralApi(officeId: string): MuralApi {
   return {
-    list: (view) => call(`/api/mural?officeId=${officeId}&view=${view}`),
+    list: (view) => call(`/api/mural?officeId=${officeId}&view=${view}`, undefined, LOAD_FAIL),
     create: async (card, image) => (await call<{ card: MuralCard }>("/api/mural", { method: "POST", ...body({ officeId, card }, image) })).card,
     edit: async (id, card, image, removeImage) =>
       (await call<{ card: MuralCard }>("/api/mural", { method: "PATCH", ...body({ officeId, id, action: "edit", card, removeImage }, image) })).card,
@@ -51,7 +54,7 @@ export function httpMuralApi(officeId: string): MuralApi {
     remove: async (id) => {
       await call("/api/mural", { method: "DELETE", ...body({ officeId, id }, null) });
     },
-    status: () => call(`/api/mural/seen?officeId=${officeId}`),
+    status: () => call(`/api/mural/seen?officeId=${officeId}`, undefined, LOAD_FAIL),
     markSeen: async () => {
       await call("/api/mural/seen", { method: "POST", ...body({ officeId }, null) });
     },

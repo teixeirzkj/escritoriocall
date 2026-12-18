@@ -42,6 +42,7 @@ Escritório 2D em pixel art onde a equipe anda, se esbarra e conversa por **voz 
 - Chamar alguém (toque + atalho para ir até a pessoa), reações com emoji, levantar a mão e um soco de brincadeira 👊 (tecla `F`).
 - Avisos com som quando alguém chega na sede ou entra na sua sala.
 - Chat geral, por sala e privado, com histórico.
+- **Mural da equipe**: quadro na parede com recados em post-its (cor, imagem, link, validade, fixar no topo), aviso de recado novo e bolinha no quadro. Convidado só vê. Ver `docs/mural.md`.
 
 **Administração**
 - Usuários, escritórios, salas (capacidade, privacidade, convidados) e membros.
@@ -91,7 +92,7 @@ Toda a arte (personagens, pisos e móveis) é desenhada por código em `src/lib/
 
 ## Banco de dados
 
-Tabelas: `profiles`, `avatars`, `offices`, `office_members` (com mesa fixa), `rooms` (com caixa de som e tranca), `room_members`, `room_bookings`, `zone_music`, `messages`, `user_settings` e `media_usage`.
+Tabelas: `profiles`, `avatars`, `offices`, `office_members` (com mesa fixa), `rooms` (com caixa de som e tranca), `room_members`, `room_bookings`, `zone_music`, `messages`, `user_settings`, `media_usage` e o mural (`office_board_cards`, `office_board_seen`).
 
 - RLS em todas as tabelas, com regras centralizadas em funções (`is_admin`, `is_office_member`, `can_access_room`...).
 - O usuário não consegue alterar o próprio papel.
