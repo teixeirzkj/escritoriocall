@@ -83,6 +83,9 @@ export class OfficeScene extends Phaser.Scene {
   private probes = new Map<string, { x: number; y: number }>();
   private onIssue?: (issue: MapIssue) => void;
   private onCreated?: () => void;
+  /** Bolinhas de "novidade" sobre o(s) quadro(s) do mural. */
+  private muralDots: Phaser.GameObjects.Container[] = [];
+  private muralDotOn = false;
 
   constructor() {
     super("office");
@@ -112,6 +115,7 @@ export class OfficeScene extends Phaser.Scene {
       const y = Math.round(it.y * TILE);
       const depth = def.body ? y + def.body.y + def.body.h : y + def.h * 0.5;
       const img = this.add.image(x, y, key).setOrigin(0, 0).setDepth(depth);
+      if (it.type === "muralBoard") this.addMuralDot(x + def.w - 4, y + 5);
       // Objetos clicáveis: geladeira, cafeteira, jogos, sofás, banquetas...
       const inter = INTERACTIONS.find((i) => i.item === it);
       if (inter) {
@@ -235,6 +239,15 @@ export class OfficeScene extends Phaser.Scene {
     this.emitZone(true);
     this.onCreated?.();
     this.bridge.onReady?.();
+  }
+
+  /** Bolinha vermelha pulsando no canto do mural (aparece quando há card novo). */
+  private addMuralDot(x: number, y: number) {
+    const halo = this.add.circle(0, 0, 7, 0xff4d4f, 0.35);
+    const dot = this.add.circle(0, 0, 5, 0xff4d4f).setStrokeStyle(2, 0xffffff);
+    const c = this.add.container(x, y, [halo, dot]).setDepth(LABEL_DEPTH - 1).setVisible(false);
+    this.tweens.add({ targets: halo, scale: 1.7, alpha: 0, duration: 1100, repeat: -1, ease: "Sine.easeOut" });
+    this.muralDots.push(c);
   }
 
   // ---------------------------------------------------------------------------
@@ -578,6 +591,10 @@ export class OfficeScene extends Phaser.Scene {
     if (this.keys && Phaser.Input.Keyboard.JustDown(this.keys.SPACE) && this.canUseKeys()) this.jumpLocal();
     if (this.deskVersion !== this.bridge.deskVersion) this.drawDeskLabels();
     if (this.decorVersion !== this.bridge.roomDecorVersion) this.drawRoomDecor();
+    if (this.muralDotOn !== this.bridge.muralNew) {
+      this.muralDotOn = this.bridge.muralNew;
+      for (const d of this.muralDots) d.setVisible(this.muralDotOn);
+    }
 
     this.updateDarkness();
 

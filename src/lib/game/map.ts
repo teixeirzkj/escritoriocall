@@ -128,6 +128,8 @@ export type ItemType =
   | "poolLadder"
   /** Porta da sala de jogos em grupo (Gartic, Stop, Esconde-esconde). */
   | "partyDoor"
+  /** Mural da equipe (quadro de recados na parede). */
+  | "muralBoard"
   // Itens de parede / chão (vão para o fundo, sem colisão)
   | "rug"
   | "rugRound"
@@ -186,6 +188,8 @@ export const ITEM_DEFS: Record<ItemType, ItemDef> = {
   poolTable: { w: 96, h: 64, body: { x: 4, y: 8, w: 88, h: 52 } },
   foosball: { w: 64, h: 48, body: { x: 2, y: 10, w: 60, h: 34 } },
   partyDoor: { w: 32, h: 48 },
+  // Na face da parede: sem colisão (a parede já bloqueia); sprite próprio para ser clicável.
+  muralBoard: { w: 64, h: 32 },
   // sem colisão: dá para deitar em cima
   lounger: { w: 32, h: 64 },
   floatRing: { w: 32, h: 32, flat: true },
@@ -363,6 +367,8 @@ const CLASSIC_ITEMS: MapItem[] = [
   { type: "plantSmall", x: 16.9, y: 21.6 },
   { type: "glassDoor", x: 8, y: 23 },
   { type: "doormat", x: 7.5, y: 21.6, tw: 3, th: 1.4 },
+  // Mural da equipe: parede da área de trabalho, entre a planta e a porta.
+  { type: "muralBoard", x: 3.6, y: 12 },
 
   // ---------- Copa ----------
   { type: "counter", x: 19, y: 12.4 },
@@ -765,8 +771,10 @@ export function generateMap(spec: LayoutSpec): MapData {
         const wk = workItems(x1, b.w, b.desks);
         items.push(...wk.items);
         spawn = wk.spawn;
-        const lw = Math.min(5, b.w - 4.6);
+        // Parede de cima da área de trabalho: porta, painel com a logo e o mural da equipe.
+        const lw = Math.min(5, b.w - 6.7);
         if (lw >= 2) logo = { x: x1 + 3.4 + lw / 2, y: 12.45, w: lw };
+        items.push({ type: "muralBoard", x: x1 + 3.4 + Math.max(0, lw) + 0.3, y: 12 });
       } else if (b.t === "kitchen") {
         carve(x1, y1, x2, y2, Floor.Kitchen);
         carve(x1 + 3, doorY, x1 + 4, doorY, Floor.Door);
@@ -1030,7 +1038,7 @@ export function freeSeat(zoneKey: string, occupied: { x: number; y: number }[]):
 // Objetos clicáveis: sentar, abrir a geladeira, pegar café, jogar...
 // ---------------------------------------------------------------------------
 
-export type InteractionKind = "sit" | "fridge" | "coffee" | "vending" | "water" | "game" | "party";
+export type InteractionKind = "sit" | "fridge" | "coffee" | "vending" | "water" | "game" | "party" | "mural";
 
 const INTERACT: Partial<Record<ItemType, { kind: InteractionKind; label: string; emoji?: string }>> = {
   stool: { kind: "sit", label: "Banqueta" },
@@ -1050,6 +1058,7 @@ const INTERACT: Partial<Record<ItemType, { kind: InteractionKind; label: string;
   pingPong: { kind: "game", label: "Pingue-pongue", emoji: "🏓" },
   arcade: { kind: "game", label: "Fliperama", emoji: "🕹️" },
   partyDoor: { kind: "party", label: "Sala de jogos", emoji: "🎲" },
+  muralBoard: { kind: "mural", label: "Mural", emoji: "📌" },
 };
 
 export interface Interaction {
@@ -1069,6 +1078,8 @@ function interactionSpot(it: MapItem): { x: number; y: number; dir: Interaction[
   const left = it.x * TILE;
   const top = it.y * TILE;
   const cx = left + def.w / 2;
+  // Mural na parede: a pessoa fica de frente para ele, logo abaixo da parede.
+  if (it.type === "muralBoard") return { x: cx, y: top + def.h + 18, dir: "up" };
   if (!def.body) return { x: cx, y: top + def.h * 0.75, dir: "down" };
   const b = def.body;
   switch (it.type) {

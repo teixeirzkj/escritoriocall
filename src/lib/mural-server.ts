@@ -140,7 +140,7 @@ export async function listCards(
   if (error) throw error;
   const all = (data ?? []) as CardRow[];
   const rows = all.filter((r) => (view === "expired" ? isExpired(r, now) : !isExpired(r, now)));
-  const sorted = sortCards(rows.map((r) => ({ ...r, createdAt: r.created_at }))).map(({ createdAt: _c, ...r }) => r as CardRow);
+  const sorted = sortCards(rows.map((row) => ({ row, pinned: row.pinned, createdAt: row.created_at }))).map((x) => x.row);
   const names = await namesOf(sb, sorted.flatMap((r) => [r.author_id, r.updated_by]));
   return { rows: sorted, names };
 }

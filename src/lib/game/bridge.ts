@@ -141,6 +141,11 @@ export class GameBridge {
   setHide(h: GameBridge["hide"]) {
     this.hide = h;
   }
+  /** Mural com card novo que a pessoa ainda não viu: bolinha sobre o quadro no mapa. */
+  muralNew = false;
+  setMuralNew(v: boolean) {
+    this.muralNew = v;
+  }
   /** Porta da sala de jogos em grupo só aparece nas sedes com os jogos ligados. */
   partyGames = false;
   setPartyGames(v: boolean) {

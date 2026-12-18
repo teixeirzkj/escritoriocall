@@ -828,8 +828,39 @@ function paintPartyDoor(p: P) {
   p.r(10, 2, 1, 1, "#1f2937");
 }
 
+/** Mural da equipe: quadro de cortiça com post-its coloridos e alfinetes, na face da parede. */
+function paintMuralBoard(p: P) {
+  // moldura de madeira (a face da parede vai de y 4 a 13)
+  p.r(0, 2, 32, 13, OUTLINE);
+  p.r(1, 3, 30, 11, "#7a5433");
+  // cortiça
+  p.r(2, 4, 28, 9, "#c9975a");
+  for (let x = 3; x < 29; x += 3) for (let y = 5; y < 12; y += 2) if (hash(x, y, 9) > 0.55) p.r(x, y, 1, 1, "#b0814a");
+  // post-its (com uma linha de "texto")
+  const notes: [number, number, number, number, string][] = [
+    [3, 5, 6, 5, "#fff3a6"],
+    [10, 6, 6, 5, "#ffd1e0"],
+    [17, 5, 5, 5, "#ccf2c9"],
+    [23, 6, 6, 5, "#cde6ff"],
+  ];
+  for (const [x, y, w, h, c] of notes) {
+    p.r(x + 1, y + 1, w, h, "rgba(40,25,10,0.25)");
+    p.r(x, y, w, h, c);
+    p.r(x + 1, y + 2, w - 2, 1, "rgba(60,50,40,0.35)");
+    p.r(x + 1, y + 3.5, w - 3, 1, "rgba(60,50,40,0.25)");
+  }
+  // alfinetes
+  for (const [x, y, c] of [[5.5, 4.5, "#e0564c"], [12.5, 5.5, "#2f6fde"], [19, 4.5, "#e0564c"], [25.5, 5.5, "#f0a83a"]] as [number, number, string][]) {
+    p.r(x, y, 1.5, 1.5, c);
+  }
+  // borda inferior (parapeito)
+  p.r(1, 13, 30, 1, "#5c3e24");
+}
+
 function paintItem(p: P, type: ItemType, w: number, h: number, v: number) {
   switch (type) {
+    case "muralBoard":
+      return paintMuralBoard(p);
     case "partyDoor":
       return paintPartyDoor(p);
     case "desk":

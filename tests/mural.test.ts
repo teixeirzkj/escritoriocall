@@ -290,3 +290,37 @@ describe("ordem e novidade", () => {
     expect(store.tables.office_board_seen ?? []).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+describe("quadro do mural no mapa", async () => {
+  const M = await import("@/lib/game/map");
+  const rooms = (...seats: number[]) => seats.map((s, i) => ({ key: `sala-${String(i + 1).padStart(2, "0")}`, seats: s }));
+  const specs: [string, import("@/lib/game/map").LayoutSpec | null][] = [
+    ["clássico", null],
+    ["padrão", { ...M.DEFAULT_LAYOUT, rooms: rooms(12, 6, 4, 2) }],
+    ["pequeno", { desks: 2, kitchen: false, pool: false, games: false, rooms: rooms(1) }],
+    ["grande", { desks: 40, kitchen: true, pool: true, games: false, rooms: rooms(24, 13, 20, 12, 7) }],
+  ];
+  it.each(specs)("%s: um mural na parede da área de trabalho, sem cobrir a logo, clicável", (_n, spec) => {
+    const m = M.buildMap(spec);
+    const boards = m.items.filter((i) => i.type === "muralBoard");
+    expect(boards).toHaveLength(1);
+    const b = boards[0];
+    const w = M.ITEM_DEFS.muralBoard.w / M.TILE;
+    // inteiro sobre parede com piso logo abaixo (face visível), acima da área de trabalho
+    for (let tx = Math.floor(b.x); tx < Math.ceil(b.x + w); tx++) {
+      expect(m.floor[b.y][tx], `parede em ${tx}`).toBe(M.Floor.Wall);
+      expect(m.floor[b.y + 1][tx], `piso abaixo de ${tx}`).not.toBe(M.Floor.Wall);
+      expect(M.zoneIn(m, tx, b.y + 1)?.kind).toBe("work");
+    }
+    if (m.logo) {
+      const l1 = m.logo.x - m.logo.w / 2;
+      const l2 = m.logo.x + m.logo.w / 2;
+      expect(b.x >= l2 || b.x + w <= l1, "não cobre a logo").toBe(true);
+    }
+    M.applyMap(m, `mural-${_n}`);
+    const inter = M.INTERACTIONS.filter((i) => i.kind === "mural");
+    expect(inter).toHaveLength(1);
+    expect(inter[0].dir).toBe("up");
+  });
+});
