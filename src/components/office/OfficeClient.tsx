@@ -31,6 +31,9 @@ import { AgendaDialog, type NewBooking } from "./AgendaDialog";
 import { type Booking, dueReminders, fmtTime, isMine, roomSchedule, sameDay } from "@/lib/bookings";
 import { applyBoard, type BoardMsg, type BoardState, chunkStrokes, EMPTY_BOARD, isSyncResponder, type Stroke } from "@/lib/board";
 import { ItemDialog, type Treat } from "./ItemDialog";
+import { MuralDialog } from "./mural/MuralDialog";
+import { MuralPrompt } from "./mural/MuralPrompt";
+import { useMural } from "./mural/useMural";
 import { type GameBus, GameDialog, type GameTable } from "./games/GameDialog";
 import { HideSeekHud } from "./party/HideSeekHud";
 import { PartyDialog } from "./party/PartyDialog";
@@ -317,6 +320,10 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
     [office.name, toast],
   );
 
+  // Mural da equipe (quadro na parede): bolinha de novidade, aviso e dica de proximidade.
+  const mural = useMural({ officeId: office.id, meId: me.id, isGuest, bridge, toast, enabled: !meetingId });
+  const { openMural } = mural;
+
   const rt = useOfficeRealtime({
     officeId: office.id,
     myId: me.id,
@@ -341,6 +348,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       for (const h of gameBus) h(from, msg);
     },
     onBoard: (from, msg) => onBoardRef.current?.(from, msg),
+    onMural: mural.onMural,
   });
   const { reportMove, updatePresence, setRoomChannel, sendReaction, sendPunch, sendJump, sendGame, sendBoard } = rt;
 
@@ -968,6 +976,11 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
           setPartyOpen(true);
           return;
         }
+        if (it.kind === "mural") {
+          bridge.teleport(it.x, it.y, it.dir);
+          openMural();
+          return;
+        }
         bridge.teleport(it.x, it.y, it.dir);
         if (it.kind === "fridge" || it.kind === "coffee" || it.kind === "vending") setItemDialog(it.kind);
         else if (it.kind === "water") holdItem({ emoji: "💧", label: "Água" });
@@ -989,7 +1002,7 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
       },
     });
     return () => bridge.setHandlers({ onSeatClick: null, onDeskClick: null, onItemClick: null });
-  }, [bridge, roomsByZone, joinMeeting, toast, holdItem, isGuest]);
+  }, [bridge, roomsByZone, joinMeeting, toast, holdItem, isGuest, openMural]);
 
   // Atalho "E" para entrar na sala.
   useEffect(() => {
@@ -1446,6 +1459,8 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
         <ProximityStrip tiles={media.tiles} nearIds={nearIds} speakers={speakers} />
       )}
 
+      {mural.near && !mural.open && !inMeeting && !zoneRoom && <MuralPrompt hasNew={mural.hasNew} onOpen={openMural} />}
+
       {zoneRoom && !inMeeting && (
         <RoomPrompt
           room={zoneRoom}
@@ -1604,6 +1619,15 @@ export function OfficeClient({ office, layout, rooms, desks, me, settings: initi
             setGameWatching(false);
             setHeld(null);
           }}
+        />
+      )}
+      {mural.open && (
+        <MuralDialog
+          api={mural.api}
+          canEdit={mural.canEdit}
+          version={mural.version}
+          notify={(text, tone) => toast(text, tone)}
+          onClose={mural.closeMural}
         />
       )}
       {itemDialog && (

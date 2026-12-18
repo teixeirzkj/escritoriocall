@@ -13,6 +13,7 @@ import { statusInfo } from "@/lib/status";
 import type { GameBridge } from "@/lib/game/bridge";
 import type { MusicEvent } from "@/lib/music";
 import type { BoardMsg } from "@/lib/board";
+import type { MuralEvent } from "@/lib/mural";
 import type { ChatMessage } from "@/lib/types";
 import {
   ch,
@@ -83,6 +84,8 @@ interface Options {
   onGame?: (fromId: string, data: GameMsg) => void;
   /** Quadro branco da reunião. */
   onBoard?: (fromId: string, data: BoardMsg) => void;
+  /** Alguém mexeu no mural da sede (aviso publicado pelo servidor). */
+  onMural?: (ev: MuralEvent) => void;
 }
 
 /** Emoji(s) antes do nome no mapa: status (se não for "disponível") e mão levantada. O item vai na mão do boneco. */
@@ -288,6 +291,10 @@ export function useOfficeRealtime(opts: Options) {
 
         const chat = client.channels.get(ch.chat(officeId));
         await chat.subscribe("message", (m) => cbRef.current.onChat("office", m.data as ChatMessage));
+        await chat.subscribe("mural", (m) => {
+          const d = m.data as MuralEvent | null;
+          if (d && typeof d.id === "string" && typeof d.k === "string") cbRef.current.onMural?.(d);
+        });
         // Convidado não tem caixa de DM (sem capability): pula a assinatura.
         if (!guest) {
           const dm = client.channels.get(ch.dm(officeId, myId));
