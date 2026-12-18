@@ -25,6 +25,8 @@ const TABLES: Record<string, TableConfig> = {
   office_guest_links: { pk: ["id"], autoId: true },
   office_guests: { pk: ["id"], autoId: true },
   office_credentials: { pk: ["office_id"] },
+  office_board_cards: { pk: ["id"], autoId: true },
+  office_board_seen: { pk: ["office_id", "user_id"] },
 };
 
 type Filter = { kind: "eq" | "neq" | "lt" | "gte" | "lte" | "in" | "is"; col: string; val: unknown };
@@ -36,7 +38,7 @@ interface Store {
 
 class Query {
   private filters: Filter[] = [];
-  private op: "select" | "insert" | "update" | "delete" = "select";
+  private op: "select" | "insert" | "update" | "delete" | "upsert" = "select";
   private payload: Row | Row[] = {};
   private wantSingle: "none" | "maybe" | "single" = "none";
   private orderBy: { col: string; ascending: boolean } | null = null;
@@ -89,6 +91,12 @@ class Query {
   }
   insert(data: Row | Row[]) {
     this.op = "insert";
+    this.payload = data;
+    return this;
+  }
+  /** Insere ou atualiza pela chave primária (como upsert com onConflict = pk). */
+  upsert(data: Row | Row[]) {
+    this.op = "upsert";
     this.payload = data;
     return this;
   }
@@ -159,6 +167,16 @@ class Query {
       if (this.wantSingle === "single") return { data: inserted[0] ?? null, error: null };
       if (this.wantSingle === "maybe") return { data: inserted[0] ?? null, error: null };
       return { data: inserted, error: null };
+    }
+    if (this.op === "upsert") {
+      const items = Array.isArray(this.payload) ? this.payload : [this.payload];
+      for (const item of items) {
+        const key = this.keyOf(item, cfg.pk);
+        const cur = this.rows().find((r) => this.keyOf(r, cfg.pk) === key);
+        if (cur) Object.assign(cur, item);
+        else this.rows().push({ ...item });
+      }
+      return { data: null, error: null };
     }
     if (this.op === "update") {
       const changed: Row[] = [];
