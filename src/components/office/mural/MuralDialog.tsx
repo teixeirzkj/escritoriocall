@@ -141,13 +141,14 @@ export function MuralDialog({ api, canEdit: canEditProp, version, notify, onClos
           </div>
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-semibold text-white">Mural da equipe</h2>
-            <p className="truncate text-xs text-[var(--muted)]">
+            <p className="hidden truncate text-xs text-[var(--muted)] sm:block">
               {canEdit ? "Recados, avisos e links para todo mundo da sede." : "Você está vendo o mural como convidado."}
             </p>
           </div>
           {canEdit && (
-            <button type="button" onClick={() => setEditing({ card: null })} className="btn-primary h-10 shrink-0 px-3 text-sm sm:px-4">
-              <Plus size={17} /> Novo card
+            <button type="button" onClick={() => setEditing({ card: null })} aria-label="Novo card" className="btn-primary h-10 shrink-0 px-3 text-sm sm:px-4">
+              <Plus size={17} /> <span className="sm:hidden">Novo</span>
+              <span className="hidden sm:inline">Novo card</span>
             </button>
           )}
           <button type="button" onClick={onClose} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-white/10 hover:text-white" aria-label="Fechar o mural">

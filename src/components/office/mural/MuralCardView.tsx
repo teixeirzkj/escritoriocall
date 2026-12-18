@@ -64,8 +64,8 @@ export function MuralCardView({ card, now, canEdit, expired, busy, onEdit, onDel
           rel="noopener noreferrer nofollow"
           className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg bg-black/80 px-3 py-2 text-sm font-semibold text-white hover:bg-black"
         >
-          <ExternalLink size={15} className="shrink-0" /> Abrir link
-          {host && <span className="truncate text-xs font-normal text-white/70">· {host}</span>}
+          <ExternalLink size={15} className="shrink-0" /> <span className="shrink-0 whitespace-nowrap">Abrir link</span>
+          {host && <span className="min-w-0 truncate text-xs font-normal text-white/70">· {host}</span>}
         </a>
       )}
       {card.expiresAt && (
