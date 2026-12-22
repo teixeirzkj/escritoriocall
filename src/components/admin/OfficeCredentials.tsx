@@ -8,6 +8,7 @@ import {
 import { ActionForm } from "@/components/admin/ActionForm";
 import { Labeled } from "@/components/admin/OfficeFields";
 import type { OfficeActivation, OfficeCredentialsStatus } from "@/lib/office-credentials";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 function Badge({ ok, okLabel, offLabel }: { ok: boolean; okLabel: string; offLabel: string }) {
   return (
@@ -61,7 +62,7 @@ export function OfficeCredentials({
         <ActionForm action={saveOfficeAbly} submitLabel="Salvar e testar" className="space-y-3">
           <input type="hidden" name="officeId" value={officeId} />
           <Labeled label="API key do Ably" hint="App → API Keys. Formato app.id:chave:segredo, com publish, subscribe e presence.">
-            <input name="ably_key" type="password" autoComplete="off" maxLength={300} placeholder={kept(status.ably.last4) || "cole a API key"} className="input h-10 text-sm" />
+            <PasswordInput name="ably_key" autoComplete="off" maxLength={300} placeholder={kept(status.ably.last4) || "cole a API key"} className="input h-10 text-sm" />
           </Labeled>
         </ActionForm>
       </div>
@@ -95,13 +96,13 @@ export function OfficeCredentials({
                 <input name="cf_app_id" type="text" autoComplete="off" maxLength={100} defaultValue={status.cloudflare.appId ?? ""} className="input h-10 text-sm" />
               </Labeled>
               <Labeled label="App Secret">
-                <input name="cf_app_secret" type="password" autoComplete="off" maxLength={300} placeholder={kept(status.cloudflare.secretLast4) || "cole o App Secret"} className="input h-10 text-sm" />
+                <PasswordInput name="cf_app_secret" autoComplete="off" maxLength={300} placeholder={kept(status.cloudflare.secretLast4) || "cole o App Secret"} className="input h-10 text-sm" />
               </Labeled>
               <Labeled label="TURN Key ID (opcional)" hint="Dash → Realtime → TURN. Ajuda em redes restritas.">
                 <input name="cf_turn_key_id" type="text" autoComplete="off" maxLength={100} defaultValue={status.cloudflare.turnKeyId ?? ""} className="input h-10 text-sm" />
               </Labeled>
               <Labeled label="TURN Token (opcional)">
-                <input name="cf_turn_token" type="password" autoComplete="off" maxLength={300} placeholder={kept(status.cloudflare.turnLast4) || "cole o TURN token"} className="input h-10 text-sm" />
+                <PasswordInput name="cf_turn_token" autoComplete="off" maxLength={300} placeholder={kept(status.cloudflare.turnLast4) || "cole o TURN token"} className="input h-10 text-sm" />
               </Labeled>
             </div>
           </ActionForm>
@@ -123,7 +124,7 @@ export function OfficeCredentials({
                 <input name="livekit_api_key" type="text" autoComplete="off" maxLength={100} defaultValue={status.livekit.apiKey ?? ""} className="input h-10 text-sm" />
               </Labeled>
               <Labeled label="API Secret">
-                <input name="livekit_api_secret" type="password" autoComplete="off" maxLength={300} placeholder={kept(status.livekit.secretLast4) || "cole o API secret"} className="input h-10 text-sm" />
+                <PasswordInput name="livekit_api_secret" autoComplete="off" maxLength={300} placeholder={kept(status.livekit.secretLast4) || "cole o API secret"} className="input h-10 text-sm" />
               </Labeled>
             </div>
           </ActionForm>

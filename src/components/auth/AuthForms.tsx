@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 function Field({
   label,
@@ -12,7 +13,7 @@ function Field({
   return (
     <label className="block">
       <span className="mb-1.5 block text-sm font-medium text-[var(--text)]">{label}</span>
-      <input {...props} className="input h-11" />
+      {props.type === "password" ? <PasswordInput {...props} /> : <input {...props} className="input h-11" />}
     </label>
   );
 }
